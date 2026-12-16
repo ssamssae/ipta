@@ -12,6 +12,36 @@ MODEL_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-smal
 MODEL_SHA256 = "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b"
 MODEL_BYTES = 487_601_967
 WHISPER_CLI_NAME = "whisper-cli.exe"
+COHERE_REVISION = "5f9f904d20e6f5184dbf8458400d4782dc272b58"
+COHERE_TEXT_NAME = "cohere-transcribe-2.0-nano-Q8_0.gguf"
+COHERE_TEXT_URL = (
+    "https://huggingface.co/ggml-org/cohere-transcribe-2.0-nano-GGUF/resolve/"
+    + COHERE_REVISION
+    + "/cohere-transcribe-2.0-nano-Q8_0.gguf"
+)
+COHERE_TEXT_SHA256 = "27564359d217fecf66bbc587108004176dadd4d0bfd7b7bde99013da72caba03"
+COHERE_TEXT_BYTES = 89_563_136
+COHERE_AUDIO_NAME = "mmproj-cohere-transcribe-2.0-nano-Q8_0.gguf"
+COHERE_AUDIO_URL = (
+    "https://huggingface.co/ggml-org/cohere-transcribe-2.0-nano-GGUF/resolve/"
+    + COHERE_REVISION
+    + "/mmproj-cohere-transcribe-2.0-nano-Q8_0.gguf"
+)
+COHERE_AUDIO_SHA256 = "d62d82cb2613505342c83d78e0fee9d4b63aaad858f7c6d71a899e1e1f94c569"
+COHERE_AUDIO_BYTES = 383_457_888
+COHERE_BYTES = COHERE_TEXT_BYTES + COHERE_AUDIO_BYTES
+MODEL_SIZE_SHORT = "약 451 MiB"
+MODEL_SIZE_LONG = "약 451 MiB(473,021,024바이트, 약 473 MB)"
+NEED_MODEL_NOTE = (
+    "첫 사용에는 인터넷으로 모델 약 451 MiB를 받아야 합니다. "
+    "준비 후에는 오프라인으로 받아 적을 수 있습니다."
+)
+DOWNLOAD_BUTTON = "지금 받기 · 약 451 MiB"
+DOWNLOAD_CONNECT_NOTE = "서버에 연결하는 중 · 약 451 MiB · 인터넷 연결이 필요합니다"
+DOWNLOAD_KEEP_NOTE = "새 모델을 받는 중 · 약 451 MiB · 그동안 기존 모델로 받아 적습니다"
+WHISPER_READY_NOTE = "기존 모델로 받아 적을 수 있습니다. 새 모델 약 451 MiB를 받는 동안에도 말할 수 있습니다."
+READY_NOTE = "준비됐어요. 말해도 됩니다."
+OFFLINE_READY_NOTE = "준비됐어요. 인터넷 없이 받아 적을 수 있습니다."
 
 
 def host_allowed(host: str) -> bool:
@@ -49,6 +79,14 @@ def models_dir() -> Path:
 
 def model_path() -> Path:
     return models_dir() / MODEL_NAME
+
+
+def cohere_text_path() -> Path:
+    return models_dir() / COHERE_TEXT_NAME
+
+
+def cohere_audio_path() -> Path:
+    return models_dir() / COHERE_AUDIO_NAME
 
 
 def helpers_dir() -> Path:

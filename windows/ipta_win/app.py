@@ -32,6 +32,8 @@ class AppState:
     download_note: str = ""
     download_progress: float = 0.0
     model_ready: bool = False
+    cohere_ready: bool = False
+    download_active: bool = False
     download_failed: bool = False
     polish_enabled: bool = False
     polish_plan: polish.PolishPlan = field(default_factory=polish.PolishPlan)
@@ -96,11 +98,17 @@ class AppState:
                 data = store.load()
                 data["selected_device_id"] = picked
                 store.save(data)
-        self.model_ready = models.size_looks_ready()
-        if self.model_ready:
-            self.download_note = "준비됐어요. 말해도 됩니다."
+        self.cohere_ready = models.cohere_size_ready()
+        whisper_ready = models.whisper_size_ready()
+        self.model_ready = self.cohere_ready or whisper_ready
+        if self.download_active:
+            pass
+        elif self.cohere_ready:
+            self.download_note = info.READY_NOTE
+        elif whisper_ready and self.phase != "downloading":
+            self.download_note = info.WHISPER_READY_NOTE
         elif self.phase != "downloading":
-            self.download_note = "첫 사용에는 인터넷으로 모델 약 465 MiB를 받아야 합니다. 준비 후에는 오프라인으로 받아 적을 수 있습니다."
+            self.download_note = info.NEED_MODEL_NOTE
         foreign = paste.lock_target(self.own_hwnds)
         if foreign:
             self.last_foreign_hwnd = foreign
@@ -179,14 +187,19 @@ class AppState:
         return note
 
     def download_model(self) -> None:
-        if self.phase in ("downloading", "recording", "transcribing", "polishing"):
+        if self.download_active or self.phase in ("downloading", "recording", "transcribing", "polishing"):
             return
-        self.phase = "downloading"
+        keep_whisper = models.whisper_size_ready() and not models.cohere_size_ready()
+        self.download_active = True
         self.download_failed = False
         self.download_progress = 0.0
         self.last_error = ""
-        self.download_note = "서버에 연결하는 중 · 약 465 MiB · 인터넷 연결이 필요합니다"
-        self.status_line = "준비 파일을 받는 중"
+        if keep_whisper:
+            self.download_note = info.DOWNLOAD_KEEP_NOTE
+        else:
+            self.phase = "downloading"
+            self.download_note = info.DOWNLOAD_CONNECT_NOTE
+            self.status_line = "준비 파일을 받는 중"
         self.notify()
 
         def work() -> None:
@@ -204,21 +217,30 @@ class AppState:
                     self.status_line = "다운로드 완료 · 파일 무결성 확인 중"
                 self.notify()
 
-            err = models.download(on_progress=progress)
+            try:
+                err = models.download(on_progress=progress)
+            except Exception:
+                err = "모델을 저장하거나 읽지 못했습니다. 저장 공간과 폴더 권한을 확인하고 다시 받기를 눌러 주세요."
             if err:
-                self.phase = "error"
                 self.download_failed = True
-                self.status_line = "준비 파일을 받지 못했습니다"
                 self.last_error = err
                 self.download_note = "연결·저장 공간을 확인한 뒤 다시 받을 수 있습니다."
+                if self.phase == "downloading":
+                    self.phase = "error"
+                    self.status_line = "준비 파일을 받지 못했습니다"
+                elif self.phase == "idle":
+                    self.status_line = "새 모델을 받지 못했습니다. 기존 모델로 받아 적을 수 있습니다."
             else:
-                self.phase = "idle"
+                if self.phase == "downloading":
+                    self.phase = "idle"
+                    self.status_line = "준비 완료 · 녹음 버튼을 누르세요"
                 self.model_ready = True
+                self.cohere_ready = True
                 transcribe.prepare()
                 self.download_progress = 1.0
-                self.status_line = "준비 완료 · 녹음 버튼을 누르세요"
-                self.download_note = "준비됐어요. 인터넷 없이 받아 적을 수 있습니다."
+                self.download_note = info.OFFLINE_READY_NOTE
                 self.last_error = ""
+            self.download_active = False
             self.notify()
 
         threading.Thread(target=work, daemon=True).start()
@@ -247,7 +269,7 @@ class AppState:
 
     def start(self) -> None:
         if not self.model_ready:
-            self.last_error = "첫 사용에는 인터넷으로 모델 약 465 MiB를 받아야 합니다. 준비 후에는 오프라인으로 받아 적을 수 있습니다."
+            self.last_error = info.NEED_MODEL_NOTE
             self.notify()
             return
         self._job += 1

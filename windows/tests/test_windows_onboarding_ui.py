@@ -94,12 +94,18 @@ class OnboardingSmoke(unittest.TestCase):
         self.assertFalse(self.app.model_btn.instate(['disabled']))
         self.state.phase = 'idle'
         self.state.model_ready = True
+        self.state.cohere_ready = False
+        self.app._refresh_now()
+        self.assertEqual(self.app.model_box.winfo_manager(), 'pack')
+        self.assertFalse(self.app.toggle_btn.instate(['disabled']))
+        self.state.cohere_ready = True
         self.app._refresh_now()
         self.assertEqual(self.app.model_box.winfo_manager(), '')
-        self.assertFalse(self.app.toggle_btn.instate(['disabled']))
+        self.state.cohere_ready = False
         self.state.model_ready = False
         self.app._refresh_now()
         self.assertEqual(self.app.model_box.winfo_manager(), 'pack')
+        self.assertTrue(self.app.toggle_btn.instate(['disabled']))
 
 
 if __name__ == '__main__':
