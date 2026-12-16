@@ -213,7 +213,7 @@ class AppState:
                 last_update = now
                 self.download_progress = min(written / expected, 1.0) if expected else 0
                 self.download_note = f"{self.download_progress:.0%} · {written / 1048576:.1f} / {expected / 1048576:.1f} MiB"
-                if written == expected:
+                if written == expected and self.phase == "downloading":
                     self.status_line = "다운로드 완료 · 파일 무결성 확인 중"
                 self.notify()
 
@@ -233,6 +233,7 @@ class AppState:
             else:
                 if self.phase == "downloading":
                     self.phase = "idle"
+                if self.phase == "idle":
                     self.status_line = "준비 완료 · 녹음 버튼을 누르세요"
                 self.model_ready = True
                 self.cohere_ready = True

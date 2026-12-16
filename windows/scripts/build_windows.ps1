@@ -48,6 +48,17 @@ foreach ($Cpu in $CpuBackends) { Copy-Item $Cpu.FullName (Join-Path $LlamaDest $
 if (Test-Path (Join-Path $Root "Helpers/llama-server.exe")) { throw "llama-server.exe must stay inside Helpers/llama" }
 if ($WhisperHash -and (Get-FileHash $WhisperDll -Algorithm SHA256).Hash -ne $WhisperHash) { throw "whisper ggml.dll was replaced" }
 if (-not (Test-Path (Join-Path $LlamaDest "llama-server.exe"))) { throw "llama-server.exe was not staged" }
+$LlamaExe = Join-Path $LlamaDest "llama-server.exe"
+# pwsh treats native stderr as a terminating error when ErrorActionPreference is Stop.
+# llama-server --version writes its banner there and still exits 0.
+$SavedNativePreference = $PSNativeCommandUseErrorActionPreference
+$PSNativeCommandUseErrorActionPreference = $false
+try {
+    & $LlamaExe --version
+    if ($LASTEXITCODE -ne 0) { throw "llama-server.exe --version failed: $LASTEXITCODE" }
+} finally {
+    $PSNativeCommandUseErrorActionPreference = $SavedNativePreference
+}
 python -m pip install -r requirements-windows.txt pyinstaller
 if ($LASTEXITCODE -ne 0) { throw "Dependency install failed" }
 $PyArgs = @(

@@ -190,14 +190,33 @@ def cancel() -> None:
         _engine.cancel()
 
 
+def _cohere_files_ready() -> bool:
+    try:
+        return info.cohere_text_path().is_file() and info.cohere_audio_path().is_file()
+    except OSError:
+        return False
+
+
+def _fallback_transcribe(wav: Path, reason: str) -> str:
+    """One whisper pass. A present Cohere model with no whisper file is a failed take, not a missing download."""
+    info.log(f"engine=whisper reason={reason}")
+    try:
+        whisper_ready = info.model_path().is_file()
+    except OSError:
+        whisper_ready = False
+    if _cohere_files_ready() and not whisper_ready:
+        info.log(f"engine=whisper reason={reason} whisper-model-missing")
+        raise RuntimeError("받아 적지 못했습니다. 다시 말해 주세요.")
+    return _raw_transcribe(wav, None, None)
+
+
 def transcribe(wav: Path, model: Path | None = None, cli: Path | None = None) -> str:
     if model is not None or cli is not None:
         return _raw_transcribe(wav, model, cli)
     generation = _generation
     engine = _cohere_engine()
     if engine is None:
-        info.log(f"engine=whisper reason={_cohere_block_reason()}")
-        return _raw_transcribe(wav, None, None)
+        return _fallback_transcribe(wav, _cohere_block_reason())
     from .cohere_engine import CohereError
     try:
         text = engine.transcribe(wav, timeout=request_timeout(wav, engine.timeout))
@@ -205,8 +224,7 @@ def transcribe(wav: Path, model: Path | None = None, cli: Path | None = None) ->
         if exc.reason == "cancelled" or generation != _generation:
             raise RuntimeError("받아쓰기를 취소했습니다") from exc
         reason = exc.reason if exc.reason in _SAFE_REASONS else "cohere-failed"
-        info.log(f"engine=whisper reason={reason}")
-        return _raw_transcribe(wav, None, None)
+        return _fallback_transcribe(wav, reason)
     if generation != _generation:
         raise RuntimeError("받아쓰기를 취소했습니다")
     if engine.last_reason == "no-speech":

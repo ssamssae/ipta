@@ -1,8 +1,8 @@
 """Local Cohere Transcribe 2 Nano server. Same calls as WarmEngine: prepare, transcribe, cancel."""
 from __future__ import annotations
 
+import array
 import atexit
-import audioop
 import http.client
 import json
 import math
@@ -10,6 +10,7 @@ import secrets
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import wave
@@ -23,6 +24,11 @@ from .winhide import hidden_kwargs
 # one second, so silence is rejected by PCM energy before the server starts.
 # Floor 15 sits under the quietest of 200 bench clips (RMS 31.4) and above digital silence.
 SPEECH_RMS_FLOOR = 15.0
+# llama-server b13355 returns 200 through 34s and 400 from 36s ("audio may be too long").
+# Pieces stay at or under 30s. The cut is the quietest 20ms window in the last 10s.
+CHUNK_SECONDS = 30.0
+CUT_TAIL_SECONDS = 10.0
+QUIET_WINDOW_SECONDS = 0.02
 _JOB_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
 _CREATE_SUSPENDED = 0x00000004
 
@@ -31,6 +37,22 @@ class CohereError(RuntimeError):
     def __init__(self, reason: str):
         super().__init__(reason)
         self.reason = reason
+
+
+def _sum_squares_pcm16le(raw: bytes) -> tuple[int, int]:
+    """Sum of squares for little-endian signed 16-bit PCM. WAV stores that byte order."""
+    count = len(raw) // 2
+    if count <= 0:
+        return 0, 0
+    samples = array.array("h")
+    samples.frombytes(raw[: count * 2])
+    if sys.byteorder != "little":
+        samples.byteswap()
+    total = 0
+    for sample in samples:
+        value = int(sample)
+        total += value * value
+    return total, count
 
 
 def speech_present(wav: Path) -> bool:
@@ -46,12 +68,11 @@ def speech_present(wav: Path) -> bool:
             while pending > 0:
                 raw = audio.readframes(min(window, pending))
                 pending -= min(window, pending)
-                raw = raw[: len(raw) // 2 * 2]
-                if len(raw) < 2:
+                squares, got = _sum_squares_pcm16le(raw)
+                if got <= 0:
                     continue
-                count += len(raw) // 2
-                rms = audioop.rms(raw, 2)
-                total += rms * rms * (len(raw) // 2)
+                count += got
+                total += squares
                 if math.sqrt(total / count) >= SPEECH_RMS_FLOOR:
                     return True
     except (OSError, EOFError, wave.Error):
@@ -59,6 +80,110 @@ def speech_present(wav: Path) -> bool:
     if count == 0:
         return False
     return math.sqrt(total / count) >= SPEECH_RMS_FLOOR
+
+
+def _frame_levels(frames: bytes, nframes: int, sampwidth: int, nchannels: int) -> array.array | None:
+    if sampwidth != 2 or nframes <= 0 or nchannels <= 0:
+        return None
+    width = nchannels * 2
+    raw = frames[: nframes * width]
+    if len(raw) < nframes * width:
+        return None
+    samples = array.array("h")
+    samples.frombytes(raw)
+    if sys.byteorder != "little":
+        samples.byteswap()
+    if nchannels == 1:
+        return samples
+    mono = array.array("h")
+    for frame in range(nframes):
+        base = frame * nchannels
+        acc = 0
+        for channel in range(nchannels):
+            acc += int(samples[base + channel])
+        mono.append(int(acc / nchannels))
+    return mono
+
+
+def _quietest_cut(samples: array.array, search_start: int, search_end: int, rate: int) -> int:
+    """Latest start of the quietest short window inside [search_start, search_end)."""
+    window = max(1, int(QUIET_WINDOW_SECONDS * rate))
+    if search_end - search_start <= 1:
+        return max(search_start, search_end - 1)
+    last_start = search_end - window
+    if last_start < search_start:
+        last_start = search_start
+    hop = max(1, window // 2)
+    best_at = search_start
+    best_score: int | None = None
+    pos = search_start
+    while pos <= last_start:
+        end = min(search_end, pos + window)
+        score = 0
+        for index in range(pos, end):
+            value = int(samples[index])
+            score += value * value
+        if best_score is None or score <= best_score:
+            best_score = score
+            best_at = pos
+        if pos == last_start:
+            break
+        pos = min(last_start, pos + hop)
+    return best_at
+
+
+def plan_chunk_bounds(samples: array.array, rate: int) -> list[tuple[int, int]]:
+    """Cover every sample once. Each piece is at most 30 seconds."""
+    count = len(samples)
+    if count <= 0:
+        return []
+    if rate <= 0:
+        return [(0, count)]
+    limit = int(CHUNK_SECONDS * rate)
+    tail = int(CUT_TAIL_SECONDS * rate)
+    if limit < 1 or count <= limit:
+        return [(0, count)]
+    if tail < 1 or tail >= limit:
+        tail = max(1, limit // 3)
+    bounds = [0]
+    pos = 0
+    while count - pos > limit:
+        window_end = pos + limit
+        search_start = max(pos + 1, window_end - tail)
+        cut = _quietest_cut(samples, search_start, window_end, rate)
+        if cut <= pos or cut > window_end:
+            cut = window_end
+        bounds.append(cut)
+        pos = cut
+    bounds.append(count)
+    return list(zip(bounds, bounds[1:]))
+
+
+def _hard_bounds(nframes: int, rate: int) -> list[tuple[int, int]]:
+    if nframes <= 0:
+        return []
+    limit = int(CHUNK_SECONDS * rate) if rate > 0 else nframes
+    if limit < 1 or nframes <= limit:
+        return [(0, nframes)]
+    bounds: list[tuple[int, int]] = []
+    pos = 0
+    while pos < nframes:
+        end = min(nframes, pos + limit)
+        bounds.append((pos, end))
+        pos = end
+    return bounds
+
+
+def _join_transcripts(parts: list[str]) -> str:
+    return " ".join(part.strip() for part in parts if part.strip())
+
+
+def _write_chunk(path: Path, nchannels: int, sampwidth: int, rate: int, payload: bytes) -> None:
+    with wave.open(str(path), "wb") as out:
+        out.setnchannels(nchannels)
+        out.setsampwidth(sampwidth)
+        out.setframerate(rate)
+        out.writeframes(payload)
 
 
 def _bind_kill_on_close(proc: subprocess.Popen) -> int | None:
@@ -176,6 +301,7 @@ class CohereEngine:
         self.idle_timeout = idle_timeout
         self._argv_fn = argv_fn
         self.last_reason = "ok"
+        self.last_chunks = 0
         self._lock = threading.Lock()
         self._proc: subprocess.Popen | None = None
         self._conn: http.client.HTTPConnection | None = None
@@ -380,25 +506,86 @@ class CohereEngine:
             raise CohereError("bad-response")
         return text.strip()
 
+    def _no_speech(self) -> str:
+        self.last_chunks = 0
+        self.last_reason = "no-speech"
+        self._arm_idle()
+        return ""
+
+    def _pieces(self, wav: Path) -> tuple[list[tuple[Path, int]], tempfile.TemporaryDirectory[str] | None]:
+        """Speech pieces in order. Silent pieces are omitted. One short file keeps its own path."""
+        try:
+            with wave.open(str(wav), "rb") as audio:
+                nchannels = audio.getnchannels()
+                sampwidth = audio.getsampwidth()
+                rate = audio.getframerate() or 0
+                nframes = audio.getnframes()
+                frames = audio.readframes(nframes)
+        except wave.Error:
+            if not speech_present(wav):
+                return [], None
+            return [(wav, 0)], None
+        levels = _frame_levels(frames, nframes, sampwidth, nchannels)
+        bounds = plan_chunk_bounds(levels, rate) if levels is not None else _hard_bounds(nframes, rate)
+        if not bounds or sampwidth <= 0 or nchannels <= 0:
+            if not speech_present(wav):
+                return [], None
+            return [(wav, nframes)], None
+        if len(bounds) == 1 and bounds[0] == (0, nframes):
+            if not speech_present(wav):
+                return [], None
+            return [(wav, nframes)], None
+        folder = tempfile.TemporaryDirectory(prefix="ipta-cohere-")
+        root = Path(folder.name)
+        frame_width = sampwidth * nchannels
+        pieces: list[tuple[Path, int]] = []
+        try:
+            for index, (start, end) in enumerate(bounds):
+                if self._cancel:
+                    raise CohereError("cancelled")
+                payload = frames[start * frame_width : end * frame_width]
+                path = root / f"{index}.wav"
+                _write_chunk(path, nchannels, sampwidth, rate, payload)
+                if not speech_present(path):
+                    continue
+                pieces.append((path, end - start))
+        except Exception:
+            folder.cleanup()
+            raise
+        if not pieces:
+            folder.cleanup()
+            return [], None
+        return pieces, folder
+
     def transcribe(self, wav: Path, timeout: float | None = None) -> str:
+        budget = self.timeout if timeout is None else timeout
         with self._lock:
             if self._idle:
                 self._idle.cancel()
             self._idle_generation += 1
             self._cancel = False
+            self.last_chunks = 0
+            folder: tempfile.TemporaryDirectory[str] | None = None
             try:
-                if not speech_present(wav):
-                    self.last_reason = "no-speech"
-                    self._arm_idle()
-                    return ""
+                pieces, folder = self._pieces(wav)
+                if not pieces:
+                    return self._no_speech()
                 self._ready()
-                text = self._post(wav, self.timeout if timeout is None else timeout)
+                parts: list[str] = []
+                for path, _count in pieces:
+                    if self._cancel:
+                        raise CohereError("cancelled")
+                    parts.append(self._post(path, budget))
+                    self.last_chunks += 1
                 self.last_reason = "ok"
                 self._arm_idle()
-                return text
+                return _join_transcripts(parts)
             except CohereError:
                 self._stop()
                 raise
-            except OSError as exc:
+            except (OSError, wave.Error) as exc:
                 self._stop()
                 raise CohereError("cohere-failed") from exc
+            finally:
+                if folder is not None:
+                    folder.cleanup()
