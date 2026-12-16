@@ -76,7 +76,7 @@ class DownloadTests(unittest.TestCase):
             self.assertIn('폴더 권한', self.download())
 
     def test_default_path_creation_failure_is_retryable(self):
-        with patch.object(info, 'model_path', side_effect=PermissionError()):
+        with patch.object(info, 'models_dir', side_effect=PermissionError()):
             self.assertIn('폴더 권한', models.download())
             self.assertFalse(models.size_looks_ready())
 

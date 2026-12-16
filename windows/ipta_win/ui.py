@@ -111,7 +111,7 @@ class IptaApp:
         self.model_box.pack(fill="x", padx=16, pady=4)
         self.model_progress = ttk.Progressbar(self.model_box, maximum=1.0, mode="determinate")
         self.model_progress.pack(fill="x", pady=4)
-        self.model_btn = ttk.Button(self.model_box, text="지금 받기 · 약 465 MiB", command=self.state.download_model)
+        self.model_btn = ttk.Button(self.model_box, text=info.DOWNLOAD_BUTTON, command=self.state.download_model)
         self.model_btn.pack(anchor="w")
         ttk.Label(self.root, text="결과", font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=16, pady=(12, 0))
         self.result = tk.Text(self.root, height=8, wrap="word")
@@ -136,7 +136,7 @@ class IptaApp:
             "Windows 10/11 x64용입니다. 이 EXE에는 코드 서명이 없어 Windows가 ‘확인되지 않은 게시자’ 또는 SmartScreen 경고를 표시할 수 있습니다.",
             "배포처는 github.com/ssamssae/ipta입니다. 받은 파일의 SHA-256을 배포 파일과 비교하세요. 실행 전 차단 안내는 함께 제공되는 Windows-start-guide.html 또는 Windows README에서 볼 수 있습니다.",
             "SmartScreen에서 출처를 확인하고 신뢰하는 경우에만 ‘추가 정보 → 실행’을 선택하세요. 실행 선택지가 없거나 Smart App Control·조직 정책이 차단하면 관리자에게 문의하세요.",
-            "첫 사용에는 인터넷 연결과 모델 약 465 MiB(약 488 MB)의 저장 공간이 필요합니다. ‘지금 받기’에서 진행률을 확인하고 실패하면 ‘다시 받기’를 누르세요.",
+            f"첫 사용에는 인터넷 연결과 모델 {info.MODEL_SIZE_LONG}의 저장 공간이 필요합니다. ‘지금 받기’에서 진행률을 확인하고 실패하면 ‘다시 받기’를 누르세요.",
             "모델 준비 후 받아 적기는 오프라인으로 작동합니다. 온라인 제공자의 다듬기 기능은 별도로 인터넷 연결이 필요합니다.",
         ):
             ttk.Label(win, text=text, wraplength=400).pack(anchor="w", padx=20, pady=6)
@@ -302,13 +302,13 @@ class IptaApp:
             extra = f"{extra}\n{self.state.last_paste_note}".strip()
         self.note.configure(text=extra)
         self.err.configure(text=self.state.last_error)
-        downloading = self.state.phase == "downloading"
+        downloading = self.state.phase == "downloading" or self.state.download_active
         self.model_progress.configure(value=self.state.download_progress)
         self.model_btn.configure(
-            text="준비 중…" if downloading else ("다시 받기" if self.state.download_failed else "지금 받기 · 약 465 MiB"),
+            text="준비 중…" if downloading else ("다시 받기" if self.state.download_failed else info.DOWNLOAD_BUTTON),
             state="disabled" if downloading else "normal",
         )
-        if self.state.model_ready:
+        if self.state.cohere_ready:
             self.model_box.pack_forget()
         elif not self.model_box.winfo_manager():
             self.model_box.pack(fill="x", padx=16, pady=4, before=self.result)

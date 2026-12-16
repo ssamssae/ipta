@@ -82,8 +82,72 @@ def _cli_transcribe(wav: Path, model: Path | None = None, cli: Path | None = Non
 
 _engine = None
 _engine_key = None
+_cohere = None
+_cohere_key = None
 _generation = 0
 _pool_lock = threading.Lock()
+_SAFE_REASONS = {
+    "start-failed",
+    "health-failed",
+    "http-error",
+    "bad-response",
+    "timeout",
+    "cancelled",
+    "cohere-failed",
+    "cohere-model-missing",
+    "cohere-binary-missing",
+    "cohere-unavailable",
+    "no-speech",
+}
+
+
+def llama_server() -> Path | None:
+    name = "llama-server.exe"
+    roots: list[Path] = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        roots.append(Path(meipass) / "Helpers" / "llama")
+    roots.append(Path(__file__).resolve().parents[1] / "Helpers" / "llama")
+    roots.append(info.helpers_dir() / "llama")
+    exe_dir = Path(sys.executable).resolve().parent
+    roots.append(exe_dir / "Helpers" / "llama")
+    roots.append(exe_dir / "llama")
+    for root in roots:
+        path = root / name
+        if path.is_file():
+            return path
+    return None
+
+
+def _cohere_block_reason() -> str:
+    try:
+        ready = info.cohere_text_path().is_file() and info.cohere_audio_path().is_file()
+    except OSError:
+        return "cohere-model-missing"
+    if not ready:
+        return "cohere-model-missing"
+    if llama_server() is None:
+        return "cohere-binary-missing"
+    return "cohere-unavailable"
+
+
+def _cohere_engine():
+    from .cohere_engine import CohereEngine
+    global _cohere, _cohere_key
+    binary = llama_server()
+    try:
+        text, audio = info.cohere_text_path(), info.cohere_audio_path()
+    except OSError:
+        return None
+    if binary is None or not text.is_file() or not audio.is_file():
+        return None
+    key = (str(binary), str(text), text.stat().st_mtime_ns, str(audio), audio.stat().st_mtime_ns)
+    with _pool_lock:
+        if key != _cohere_key:
+            if _cohere:
+                _cohere.cancel()
+            _cohere, _cohere_key = CohereEngine(binary, text, audio), key
+        return _cohere
 
 
 def _get_engine(model: Path, binary: Path):
@@ -103,22 +167,71 @@ def _get_engine(model: Path, binary: Path):
 def prepare() -> None:
     def work():
         try:
+            engine = _cohere_engine()
+            if engine is not None:
+                engine.prepare()
+                return
             binary, model = whisper_cli(), info.model_path()
             if binary and model.is_file():
-                engine = _get_engine(model, binary)
-                if engine: engine.prepare()
-        except (OSError, RuntimeError): pass
+                warmed = _get_engine(model, binary)
+                if warmed:
+                    warmed.prepare()
+        except (OSError, RuntimeError):
+            pass
     threading.Thread(target=work, daemon=True).start()
 
 
 def cancel() -> None:
     global _generation
     _generation += 1
-    if _engine: _engine.cancel()
+    if _cohere:
+        _cohere.cancel()
+    if _engine:
+        _engine.cancel()
+
+
+def _cohere_files_ready() -> bool:
+    try:
+        return info.cohere_text_path().is_file() and info.cohere_audio_path().is_file()
+    except OSError:
+        return False
+
+
+def _fallback_transcribe(wav: Path, reason: str) -> str:
+    """One whisper pass. A present Cohere model with no whisper file is a failed take, not a missing download."""
+    info.log(f"engine=whisper reason={reason}")
+    try:
+        whisper_ready = info.model_path().is_file()
+    except OSError:
+        whisper_ready = False
+    if _cohere_files_ready() and not whisper_ready:
+        info.log(f"engine=whisper reason={reason} whisper-model-missing")
+        raise RuntimeError("받아 적지 못했습니다. 다시 말해 주세요.")
+    return _raw_transcribe(wav, None, None)
 
 
 def transcribe(wav: Path, model: Path | None = None, cli: Path | None = None) -> str:
-    return _raw_transcribe(wav, model, cli)
+    if model is not None or cli is not None:
+        return _raw_transcribe(wav, model, cli)
+    generation = _generation
+    engine = _cohere_engine()
+    if engine is None:
+        return _fallback_transcribe(wav, _cohere_block_reason())
+    from .cohere_engine import CohereError
+    try:
+        text = engine.transcribe(wav, timeout=request_timeout(wav, engine.timeout))
+    except CohereError as exc:
+        if exc.reason == "cancelled" or generation != _generation:
+            raise RuntimeError("받아쓰기를 취소했습니다") from exc
+        reason = exc.reason if exc.reason in _SAFE_REASONS else "cohere-failed"
+        return _fallback_transcribe(wav, reason)
+    if generation != _generation:
+        raise RuntimeError("받아쓰기를 취소했습니다")
+    if engine.last_reason == "no-speech":
+        info.log("engine=cohere reason=no-speech")
+    else:
+        info.log("engine=cohere")
+    return text
 
 
 def _raw_transcribe(wav: Path, model: Path | None = None, cli: Path | None = None) -> str:

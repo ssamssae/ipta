@@ -9,9 +9,66 @@ if (!(Test-Path $VadModel)) {
     Invoke-WebRequest -Uri "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v5.1.2.bin" -OutFile $VadModel
 }
 if ((Get-FileHash $VadModel -Algorithm SHA256).Hash.ToLower() -ne $VadHash) { throw "Voice detection model hash mismatch" }
+$LlamaUrl = "https://github.com/ggml-org/llama.cpp/releases/download/b13355/llama-b13355-bin-win-cpu-x64.zip"
+$LlamaSha = "63ccde3d7ab97c0d8e9dfcead4d800dfe32d4fdd23c761b6d66bf1f04f44ad7d"
+$LlamaBytes = 27350080
+$LlamaZip = Join-Path $env:TEMP "llama-b13355-bin-win-cpu-x64.zip"
+$LlamaReady = $false
+if (Test-Path $LlamaZip) {
+    $LlamaItem = Get-Item $LlamaZip
+    if ($LlamaItem.Length -eq $LlamaBytes -and (Get-FileHash $LlamaZip -Algorithm SHA256).Hash.ToLower() -eq $LlamaSha) {
+        $LlamaReady = $true
+    }
+}
+if (-not $LlamaReady) { Invoke-WebRequest -Uri $LlamaUrl -OutFile $LlamaZip }
+if ((Get-Item $LlamaZip).Length -ne $LlamaBytes) { throw "llama.cpp zip size mismatch" }
+if ((Get-FileHash $LlamaZip -Algorithm SHA256).Hash.ToLower() -ne $LlamaSha) { throw "llama.cpp zip hash mismatch" }
+$LlamaStage = Join-Path $env:TEMP "ipta-llama-b13355"
+if (Test-Path $LlamaStage) { Remove-Item -Recurse -Force $LlamaStage }
+Expand-Archive -Path $LlamaZip -DestinationPath $LlamaStage -Force
+$LlamaDest = Join-Path $Root "Helpers/llama"
+New-Item -ItemType Directory -Force -Path $LlamaDest | Out-Null
+Get-ChildItem $LlamaDest -File -ErrorAction SilentlyContinue | Remove-Item -Force
+$WhisperDll = Join-Path $Root "Helpers/ggml.dll"
+$WhisperHash = $null
+if (Test-Path $WhisperDll) { $WhisperHash = (Get-FileHash $WhisperDll -Algorithm SHA256).Hash }
+$LlamaNames = @(
+    "llama-server.exe", "llama-server-impl.dll", "llama-common.dll", "llama.dll",
+    "mtmd.dll", "ggml.dll", "ggml-base.dll", "libomp.dll"
+)
+$LlamaFiles = Get-ChildItem $LlamaStage -Recurse -File
+foreach ($Name in $LlamaNames) {
+    $Hit = $LlamaFiles | Where-Object { $_.Name -eq $Name } | Select-Object -First 1
+    if (-not $Hit) { throw "llama.cpp archive missing $Name" }
+    Copy-Item $Hit.FullName (Join-Path $LlamaDest $Name)
+}
+$CpuBackends = @($LlamaFiles | Where-Object { $_.Name -like "ggml-cpu-*.dll" })
+if ($CpuBackends.Count -lt 1) { throw "llama.cpp archive missing CPU backends" }
+foreach ($Cpu in $CpuBackends) { Copy-Item $Cpu.FullName (Join-Path $LlamaDest $Cpu.Name) }
+if (Test-Path (Join-Path $Root "Helpers/llama-server.exe")) { throw "llama-server.exe must stay inside Helpers/llama" }
+if ($WhisperHash -and (Get-FileHash $WhisperDll -Algorithm SHA256).Hash -ne $WhisperHash) { throw "whisper ggml.dll was replaced" }
+if (-not (Test-Path (Join-Path $LlamaDest "llama-server.exe"))) { throw "llama-server.exe was not staged" }
+$LlamaExe = Join-Path $LlamaDest "llama-server.exe"
+# pwsh treats native stderr as a terminating error when ErrorActionPreference is Stop.
+# llama-server --version writes its banner there and still exits 0.
+$SavedNativePreference = $PSNativeCommandUseErrorActionPreference
+$PSNativeCommandUseErrorActionPreference = $false
+try {
+    & $LlamaExe --version
+    if ($LASTEXITCODE -ne 0) { throw "llama-server.exe --version failed: $LASTEXITCODE" }
+} finally {
+    $PSNativeCommandUseErrorActionPreference = $SavedNativePreference
+}
 python -m pip install -r requirements-windows.txt pyinstaller
 if ($LASTEXITCODE -ne 0) { throw "Dependency install failed" }
-python -m PyInstaller --noconfirm --clean --onefile --windowed --name "Ipta-$Version-windows" --icon ipta.ico --add-data "ipta.ico;." --add-binary "Helpers/*;Helpers" ipta_win/__main__.py
+$PyArgs = @(
+    "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--windowed",
+    "--name", "Ipta-$Version-windows", "--icon", "ipta.ico", "--add-data", "ipta.ico;."
+)
+Get-ChildItem (Join-Path $Root "Helpers") -File | ForEach-Object { $PyArgs += @("--add-binary", "$($_.FullName);Helpers") }
+Get-ChildItem $LlamaDest -File | ForEach-Object { $PyArgs += @("--add-binary", "$($_.FullName);Helpers/llama") }
+$PyArgs += "ipta_win/__main__.py"
+python @PyArgs
 if ($LASTEXITCODE -ne 0) { throw "Build failed" }
 $Exe = Join-Path $Root "dist/Ipta-$Version-windows.exe"
 $Report = Join-Path $Root "dist/selftest.txt"
