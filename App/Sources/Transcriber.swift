@@ -45,6 +45,7 @@ final class Transcriber: @unchecked Sendable {
     deinit {
         if let proc, proc.isRunning { proc.terminate() }
         try? input?.close()
+        cohere?.cancel()
     }
 
     func cancel() {
@@ -55,6 +56,12 @@ final class Transcriber: @unchecked Sendable {
         lock.unlock()
         cohere?.cancel()
         queue.async { self.releaseWorker() }
+    }
+
+    /// App quit, Dock terminate, logout: stop the Cohere server before the process exits.
+    func shutdown() {
+        cancel()
+        cohere?.cancel()
     }
 
     /// Start loading while the user records. No microphone data leaves the app.

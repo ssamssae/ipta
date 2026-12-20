@@ -276,6 +276,7 @@ final class CohereEngine: @unchecked Sendable {
     private(set) var lastChunks = 0
     private let lock = NSLock()
     private var proc: Process?
+    private var watch: Process?
     private var port = 0
     private var apiKey = ""
     private var cancelFlag = false
@@ -432,6 +433,7 @@ final class CohereEngine: @unchecked Sendable {
         self.port = port
         self.apiKey = apiKey
         lock.unlock()
+        armParentWatchdog(serverPID: process.processIdentifier) // IPTA_ORPHAN_WATCHDOG
         if isCancelled() { throw CohereError.cancelled }
         let deadline = Date().addingTimeInterval(30)
         while Date() < deadline {
@@ -537,6 +539,47 @@ final class CohereEngine: @unchecked Sendable {
         if let process, process.isRunning {
             process.terminate()
             process.waitUntilExit()
+        }
+        stopParentWatchdog()
+    }
+
+    /// Parent died (Dock quit, crash, kill -9): /bin/sh sees the app pid gone and kills the server.
+    private func armParentWatchdog(serverPID: Int32) {
+        stopParentWatchdog()
+        let parentPID = ProcessInfo.processInfo.processIdentifier
+        let script = """
+        parent=\(parentPID)
+        child=\(serverPID)
+        while kill -0 "$parent" >/dev/null 2>&1; do
+          kill -0 "$child" >/dev/null 2>&1 || exit 0
+          sleep 0.2
+        done
+        kill "$child" >/dev/null 2>&1 || true
+        """
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/sh")
+        proc.arguments = ["-c", script]
+        proc.standardInput = FileHandle.nullDevice
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        do {
+            try proc.run()
+            lock.lock()
+            watch = proc
+            lock.unlock()
+        } catch {
+            // Normal stop() still terminates the server if the watchdog cannot start.
+        }
+    }
+
+    private func stopParentWatchdog() {
+        lock.lock()
+        let proc = watch
+        watch = nil
+        lock.unlock()
+        if let proc, proc.isRunning {
+            proc.terminate()
+            proc.waitUntilExit()
         }
     }
 

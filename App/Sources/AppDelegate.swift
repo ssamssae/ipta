@@ -157,6 +157,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         false
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        state.transcriber.shutdown()
+        micButtons?.stop()
+    }
+
     private func setupMainMenu() {
         let main = Self.makeMainMenu(target: self)
         NSApp.mainMenu = main

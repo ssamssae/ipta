@@ -84,6 +84,8 @@ final class AppState: ObservableObject {
     let paster = Paster()
 
     private var jobs = JobToken()
+    /// Background Cohere download (whisper still usable) must not share the recording token.
+    private var downloadJobs = JobToken()
     private var pendingWav: URL?
     private var lockedTarget: LockedTarget?
     private var lockedSelectedText = ""
@@ -384,7 +386,9 @@ final class AppState: ObservableObject {
         outputMute.restore()
         transcriber.cancel()
         polisher.cancel()
-        models.cancel()
+        if phase == .downloading {
+            models.cancel()
+        }
         cleanupWav()
         recording = false
         phase = .idle
@@ -957,40 +961,74 @@ final class AppState: ObservableObject {
 
     func downloadModel() {
         let keepWhisper = models.whisperSizeLooksReady() && !models.cohereSizeLooksReady()
-        let job = jobs.bump()
+        let job: UInt64
         if keepWhisper {
+            job = downloadJobs.bump()
             downloadNote = "새 모델을 받는 중 · 약 451 MiB · 그동안 기존 모델로 받아 적습니다"
         } else {
+            job = jobs.bump()
             phase = .downloading
             statusLine = "받아적기 파일을 받습니다"
         }
         downloadProgress = 0
         models.download { [weak self] err in
             Task { @MainActor in
-                guard let self, self.jobs.isCurrent(job) else { return }
+                guard let self else { return }
+                if keepWhisper {
+                    guard self.downloadJobs.isCurrent(job) else { return }
+                } else {
+                    guard self.jobs.isCurrent(job) else { return }
+                }
                 self.hashChecked = false
                 self.refreshPermissions()
+                let busy = self.phase == .recording || self.phase == .transcribing
+                    || self.phase == .polishing || self.phase == .requestingMic
                 if let err {
                     if err == "cancelled" {
+                        if keepWhisper {
+                            self.restoreKeepWhisperDownloadNote()
+                            return
+                        }
                         self.phase = .idle
                         self.statusLine = "받기를 취소했습니다"
                         return
                     }
                     if keepWhisper {
-                        self.phase = .idle
+                        self.restoreKeepWhisperDownloadNote()
+                        if !busy {
+                            self.phase = .idle
+                            self.statusLine = "새 모델을 받지 못했습니다. 기존 모델로 받아 적을 수 있습니다."
+                        }
                         self.lastError = err
-                        self.statusLine = "새 모델을 받지 못했습니다. 기존 모델로 받아 적을 수 있습니다."
                         return
                     }
                     self.phase = .error
                     self.lastError = err
                     self.statusLine = "받기 실패 — 다시 시도할 수 있습니다"
                 } else {
-                    self.phase = .idle
-                    self.statusLine = "말한 소리를 글로 바꿀 준비가 되었습니다"
+                    if keepWhisper {
+                        if !busy {
+                            self.phase = .idle
+                            self.statusLine = "말한 소리를 글로 바꿀 준비가 되었습니다"
+                        }
+                    } else {
+                        self.phase = .idle
+                        self.statusLine = "말한 소리를 글로 바꿀 준비가 되었습니다"
+                    }
                     self.transcriber.prepare()
                 }
             }
+        }
+    }
+
+    /// Keep-whisper download must not leave 「받는 중」 after cancel or failure.
+    private func restoreKeepWhisperDownloadNote() {
+        if models.cohereSizeLooksReady() {
+            downloadNote = "준비됐어요. 말해도 됩니다."
+        } else if models.whisperSizeLooksReady() {
+            downloadNote = "기존 모델로 받아 적을 수 있습니다. 새 모델 약 451 MiB를 받는 동안에도 말할 수 있습니다."
+        } else if downloadNote.contains("받는 중") {
+            downloadNote = "아직 준비 안 됐어요. 받기 버튼을 누르세요."
         }
     }
 
