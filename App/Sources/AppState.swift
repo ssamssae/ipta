@@ -128,7 +128,7 @@ final class AppState: ObservableObject {
         NotificationCenter.default.addObserver(forName: .malgyeolDownload, object: nil, queue: .main) { [weak self] note in
             let frac = note.userInfo?["frac"] as? Double ?? 0
             let written = note.userInfo?["written"] as? Int64 ?? 0
-            let expected = note.userInfo?["expected"] as? Int64 ?? Int64(MalgyeolInfo.modelBytes)
+            let expected = note.userInfo?["expected"] as? Int64 ?? Int64(MalgyeolInfo.cohereBytes)
             Task { @MainActor in
                 guard let self else { return }
                 self.downloadProgress = frac
@@ -143,10 +143,29 @@ final class AppState: ObservableObject {
         micStatus = recorder.permissionLabel()
         axTrusted = Paster.isTrusted()
         refreshDevices()
-        let sizeOK = models.sizeLooksReady()
+        let cohereOK = models.cohereSizeLooksReady()
+        let whisperOK = models.whisperSizeLooksReady()
+        let sizeOK = cohereOK || whisperOK
         modelReady = sizeOK
-        if sizeOK {
+        if cohereOK {
             downloadNote = "준비됐어요. 말해도 됩니다."
+            if !hashChecked {
+                hashChecked = true
+                models.verifyHashOffMain { [weak self] ok in
+                    Task { @MainActor in
+                        guard let self else { return }
+                        if !ok {
+                            self.modelReady = self.models.whisperSizeLooksReady()
+                            self.downloadNote = self.modelReady
+                                ? "기존 모델로 받아 적을 수 있습니다. 새 모델 약 451 MiB를 받는 동안에도 말할 수 있습니다."
+                                : "준비 파일이 손상되어 다시 받아야 합니다"
+                            self.hashChecked = false
+                        }
+                    }
+                }
+            }
+        } else if whisperOK {
+            downloadNote = "기존 모델로 받아 적을 수 있습니다. 새 모델 약 451 MiB를 받는 동안에도 말할 수 있습니다."
             if !hashChecked {
                 hashChecked = true
                 models.verifyHashOffMain { [weak self] ok in
@@ -931,10 +950,20 @@ final class AppState: ObservableObject {
         statusLine = "복구했습니다. 복사해서 원하는 칸에 붙여넣으세요."
     }
 
+    func ensureCohereModels() {
+        if models.cohereSizeLooksReady() { return }
+        downloadModel()
+    }
+
     func downloadModel() {
+        let keepWhisper = models.whisperSizeLooksReady() && !models.cohereSizeLooksReady()
         let job = jobs.bump()
-        phase = .downloading
-        statusLine = "받아적기 파일을 받습니다"
+        if keepWhisper {
+            downloadNote = "새 모델을 받는 중 · 약 451 MiB · 그동안 기존 모델로 받아 적습니다"
+        } else {
+            phase = .downloading
+            statusLine = "받아적기 파일을 받습니다"
+        }
         downloadProgress = 0
         models.download { [weak self] err in
             Task { @MainActor in
@@ -947,12 +976,19 @@ final class AppState: ObservableObject {
                         self.statusLine = "받기를 취소했습니다"
                         return
                     }
+                    if keepWhisper {
+                        self.phase = .idle
+                        self.lastError = err
+                        self.statusLine = "새 모델을 받지 못했습니다. 기존 모델로 받아 적을 수 있습니다."
+                        return
+                    }
                     self.phase = .error
                     self.lastError = err
                     self.statusLine = "받기 실패 — 다시 시도할 수 있습니다"
                 } else {
                     self.phase = .idle
                     self.statusLine = "말한 소리를 글로 바꿀 준비가 되었습니다"
+                    self.transcriber.prepare()
                 }
             }
         }

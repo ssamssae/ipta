@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(Self.restingActivationPolicy)
         state.refreshPermissions()
+        state.ensureCohereModels()
         setupMainMenu()
         setupStatusItem()
         setupPanel()

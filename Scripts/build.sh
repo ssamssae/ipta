@@ -7,6 +7,7 @@ OUT="${MALGYEOL_OUT:-$ROOT/dist}"
 BUILD="$ROOT/.build-cache"
 APP="$OUT/Malgyeol.app"
 PIN_WHISPER="${WHISPER_REF:-v1.7.5}"
+PIN_LLAMA="${LLAMA_REF:-b13355}"
 DEPLOY=14.0
 IPTA_ARCH="${IPTA_ARCH:-universal}"
 case "$IPTA_ARCH" in
@@ -44,6 +45,15 @@ fi
 WHISPER_HEAD="$(git -C "$WHISPER_SRC" rev-parse HEAD)"
 log "whisper HEAD=$WHISPER_HEAD"
 
+LLAMA_SRC="$ROOT/Vendor/llama.cpp"
+if [[ ! -d "$LLAMA_SRC/.git" ]]; then
+  log "clone llama.cpp $PIN_LLAMA"
+  mkdir -p "$ROOT/Vendor"
+  git clone --depth 1 --branch "$PIN_LLAMA" https://github.com/ggml-org/llama.cpp.git "$LLAMA_SRC"
+fi
+LLAMA_HEAD="$(git -C "$LLAMA_SRC" rev-parse HEAD)"
+log "llama HEAD=$LLAMA_HEAD"
+
 build_whisper() {
   local arch="$1"
   local bld="$BUILD/whisper-worker-build-$arch"
@@ -76,6 +86,44 @@ build_whisper() {
   printf '%s\n' "$cli"
 }
 
+build_llama() {
+  local arch="$1"
+  local bld="$BUILD/llama-server-build-$arch"
+  mkdir -p "$bld"
+  local cflags="-arch ${arch} -mmacosx-version-min=${DEPLOY}"
+  if [[ "$arch" == "x86_64" ]]; then
+    cflags+=" -march=x86-64 -mtune=generic"
+  fi
+  cmake -S "$LLAMA_SRC" -B "$bld" \
+    -DCMAKE_C_COMPILER="$CC" \
+    -DCMAKE_CXX_COMPILER="$CXX" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET="$DEPLOY" \
+    -DCMAKE_OSX_ARCHITECTURES="$arch" \
+    -DCMAKE_C_FLAGS="$cflags" \
+    -DCMAKE_CXX_FLAGS="$cflags" \
+    -DBUILD_SHARED_LIBS=OFF \
+    -DGGML_NATIVE=OFF \
+    -DGGML_METAL=ON \
+    -DGGML_METAL_EMBED_LIBRARY=ON \
+    -DLLAMA_BUILD_TESTS=OFF \
+    -DLLAMA_BUILD_EXAMPLES=OFF \
+    -DLLAMA_BUILD_SERVER=ON \
+    -DLLAMA_BUILD_TOOLS=ON \
+    -DLLAMA_BUILD_UI=OFF \
+    -DLLAMA_USE_PREBUILT_UI=OFF \
+    -DLLAMA_OPENSSL=OFF \
+    -DLLAMA_BUILD_APP=OFF >&2
+  cmake --build "$bld" --config Release --target llama-server -j "$(sysctl -n hw.ncpu)" >&2
+  local server
+  server="$(find "$bld" -name llama-server -type f | head -n 1)"
+  if [[ -z "$server" || ! -x "$server" ]]; then
+    echo "llama-server missing for $arch" >&2
+    exit 1
+  fi
+  printf '%s\n' "$server"
+}
+
 build_swift() {
   local arch="$1"
   (
@@ -103,6 +151,12 @@ if [[ "$IPTA_ARCH" == "universal" ]]; then
   CLI="$BUILD/whisper-cli-universal"
   lipo -create -output "$BUILD/ipta-transcriber-universal" "$BUILD/whisper-worker-build-arm64/ipta-transcriber" "$BUILD/whisper-worker-build-x86_64/ipta-transcriber"
   WORKER="$BUILD/ipta-transcriber-universal"
+  log "llama arm64"
+  L_ARM="$(build_llama arm64)"
+  log "llama x86_64"
+  L_X86="$(build_llama x86_64)"
+  lipo -create -output "$BUILD/llama-server-universal" "$L_ARM" "$L_X86"
+  LLAMA="$BUILD/llama-server-universal"
   log "swift arm64"
   S_ARM="$(build_swift arm64)"
   log "swift x86_64"
@@ -112,9 +166,11 @@ if [[ "$IPTA_ARCH" == "universal" ]]; then
 else
   CLI="$(build_whisper "$IPTA_ARCH")"
   WORKER="$BUILD/whisper-worker-build-$IPTA_ARCH/ipta-transcriber"
+  LLAMA="$(build_llama "$IPTA_ARCH")"
   BIN="$(build_swift "$IPTA_ARCH")"
 fi
 log "whisper-cli=$CLI"
+log "llama-server=$LLAMA"
 log "swift-bin=$BIN"
 
 rm -rf "$APP"
@@ -126,7 +182,8 @@ fi
 cp "$BIN" "$APP/Contents/MacOS/Ipta"
 cp "$CLI" "$APP/Contents/Helpers/whisper-cli"
 cp "$WORKER" "$APP/Contents/Helpers/ipta-transcriber"
-chmod 755 "$APP/Contents/MacOS/Ipta" "$APP/Contents/Helpers/whisper-cli" "$APP/Contents/Helpers/ipta-transcriber"
+cp "$LLAMA" "$APP/Contents/Helpers/llama-server"
+chmod 755 "$APP/Contents/MacOS/Ipta" "$APP/Contents/Helpers/whisper-cli" "$APP/Contents/Helpers/ipta-transcriber" "$APP/Contents/Helpers/llama-server"
 
 assert_metal() {
   local bin="$1"
@@ -141,15 +198,20 @@ if [[ "$IPTA_ARCH" == "universal" ]]; then
   assert_metal "$APP/Contents/Helpers/whisper-cli" x86_64
   assert_metal "$APP/Contents/Helpers/ipta-transcriber" arm64
   assert_metal "$APP/Contents/Helpers/ipta-transcriber" x86_64
+  assert_metal "$APP/Contents/Helpers/llama-server" arm64
+  assert_metal "$APP/Contents/Helpers/llama-server" x86_64
   for need in arm64 x86_64; do
     lipo -archs "$APP/Contents/MacOS/Ipta" | grep -qw "$need"
     lipo -archs "$APP/Contents/Helpers/whisper-cli" | grep -qw "$need"
     lipo -archs "$APP/Contents/Helpers/ipta-transcriber" | grep -qw "$need"
+    lipo -archs "$APP/Contents/Helpers/llama-server" | grep -qw "$need"
   done
 else
   assert_metal "$APP/Contents/Helpers/whisper-cli" "$IPTA_ARCH"
   assert_metal "$APP/Contents/Helpers/ipta-transcriber" "$IPTA_ARCH"
+  assert_metal "$APP/Contents/Helpers/llama-server" "$IPTA_ARCH"
   lipo -archs "$APP/Contents/MacOS/Ipta" | grep -qw "$IPTA_ARCH"
+  lipo -archs "$APP/Contents/Helpers/llama-server" | grep -qw "$IPTA_ARCH"
 fi
 
 # Drop build-machine toolchain rpaths. /usr/lib/swift stays.
@@ -158,7 +220,7 @@ while IFS= read -r rp; do
   install_name_tool -delete_rpath "$rp" "$APP/Contents/MacOS/Ipta"
 done < <(otool -arch all -l "$APP/Contents/MacOS/Ipta" | awk '/LC_RPATH/{f=1} f&&/path /{print $2; f=0}' | grep -E '^/Applications/Xcode|/Developer/Toolchains|/opt/homebrew|/usr/local|^/Users/' | sort -u || true)
 
-for bin in "$APP/Contents/MacOS/Ipta" "$APP/Contents/Helpers/whisper-cli" "$APP/Contents/Helpers/ipta-transcriber"; do
+for bin in "$APP/Contents/MacOS/Ipta" "$APP/Contents/Helpers/whisper-cli" "$APP/Contents/Helpers/ipta-transcriber" "$APP/Contents/Helpers/llama-server"; do
   if otool -arch all -l "$bin" | awk '/LC_RPATH/{f=1} f&&/path /{print $2; f=0}' | grep -E '^/Applications/Xcode|/Developer/Toolchains|/opt/homebrew|/usr/local|^/Users/'; then
     echo "forbidden rpath in $bin" >&2
     exit 2
@@ -185,6 +247,8 @@ log "signing=$SIGNING_KIND notarized=$NOTARIZED"
 
 printf '%s\n' "$WHISPER_HEAD" > "$APP/Contents/Resources/whisper-commit.txt"
 printf '%s\n' "$PIN_WHISPER" > "$APP/Contents/Resources/whisper-ref.txt"
+printf '%s\n' "$LLAMA_HEAD" > "$APP/Contents/Resources/llama-commit.txt"
+printf '%s\n' "$PIN_LLAMA" > "$APP/Contents/Resources/llama-ref.txt"
 printf '%s\n' "$SIGNING_KIND" > "$APP/Contents/Resources/signing.txt"
 printf '%s\n' "$NOTARIZED" > "$APP/Contents/Resources/notarized.txt"
 printf '%s\n' "$IPTA_ARCH" > "$APP/Contents/Resources/arch.txt"
@@ -211,6 +275,7 @@ codesign --force --sign - --timestamp=none \
 
 codesign --verify --verbose=2 "$APP"
 codesign --verify --verbose=2 "$APP/Contents/Helpers/whisper-cli"
+codesign --verify --verbose=2 "$APP/Contents/Helpers/llama-server"
 codesign --verify --verbose=2 "$APP/Contents/MacOS/Ipta"
 
 {
@@ -227,6 +292,7 @@ codesign --verify --verbose=2 "$APP/Contents/MacOS/Ipta"
   echo "--- lipo ---"
   lipo -info "$APP/Contents/MacOS/Ipta" || true
   lipo -info "$APP/Contents/Helpers/whisper-cli" || true
+  lipo -info "$APP/Contents/Helpers/llama-server" || true
 } > "$OUT/codesign-report.txt"
 
 VERIFY_COPY="$(mktemp -d)/Malgyeol.app"

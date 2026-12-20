@@ -8,7 +8,12 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 HARNESS = r'''
 import Foundation
-struct MalgyeolInfo { static let modelURLOnDisk = URL(fileURLWithPath: "/missing") }
+struct MalgyeolInfo {
+    static let modelURLOnDisk = URL(fileURLWithPath: "/missing")
+    static let cohereTextURLOnDisk = URL(fileURLWithPath: "/missing-cohere-text")
+    static let cohereAudioURLOnDisk = URL(fileURLWithPath: "/missing-cohere-audio")
+}
+func malgyeolLog(_ message: String) {}
 @main struct Tests {
     static func main() {
         let root = URL(fileURLWithPath: CommandLine.arguments[1])
@@ -81,7 +86,7 @@ def main():
             p.write_text(f"#!{sys.executable}\n" + body)
             p.chmod(0o755)
         (root / "Harness.swift").write_text(HARNESS)
-        subprocess.run(["swiftc", "-swift-version", "5", str(ROOT / "App/Sources/Transcriber.swift"), str(root / "Harness.swift"), "-o", str(root / "test")], check=True)
+        subprocess.run(["swiftc", "-swift-version", "5", str(ROOT / "App/Sources/CohereEngine.swift"), str(ROOT / "App/Sources/Transcriber.swift"), str(root / "Harness.swift"), "-o", str(root / "test")], check=True)
         subprocess.run([str(root / "test"), str(root)], check=True, timeout=25)
 
 

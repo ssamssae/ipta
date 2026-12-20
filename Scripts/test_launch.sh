@@ -15,7 +15,8 @@ echo "copied to $TESTDIR/입타.app"
 # Launch without activating worker terminals; regular Dock app with a menubar icon
 open "$TESTDIR/입타.app"
 sleep 2
-if pgrep -lf '입타.app/Contents/MacOS/Ipta|Malgyeol.app/Contents/MacOS/Ipta|Malgyeol.app/Contents/MacOS/Malgyeol' >/dev/null; then
+# Hangul bundle names are NFD on disk; match the ASCII launch folder instead.
+if pgrep -lf "$TESTDIR" >/dev/null; then
   echo "LAUNCH_OK"
   pgrep -lf 'Ipta|입타|Malgyeol'
 else

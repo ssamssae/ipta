@@ -9,6 +9,17 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate, @unchecked Senda
     private var hashing = false
     private var generation: UInt64 = 0
     private let io = DispatchQueue(label: "app.malgyeol.model-io", qos: .userInitiated)
+    private var queue: [ModelFile] = []
+    private var queueIndex = 0
+    private var finishedBytes: Int64 = 0
+    private var expectedTotal: Int64 = 0
+
+    private struct ModelFile {
+        let url: URL
+        let dest: URL
+        let bytes: Int
+        let sha256: String
+    }
 
     override init() {
         super.init()
@@ -20,12 +31,17 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate, @unchecked Senda
         session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
     }
 
+    func whisperSizeLooksReady() -> Bool {
+        sizeIs(MalgyeolInfo.modelURLOnDisk, MalgyeolInfo.modelBytes)
+    }
+
+    func cohereSizeLooksReady() -> Bool {
+        sizeIs(MalgyeolInfo.cohereTextURLOnDisk, MalgyeolInfo.cohereTextBytes)
+            && sizeIs(MalgyeolInfo.cohereAudioURLOnDisk, MalgyeolInfo.cohereAudioBytes)
+    }
+
     func sizeLooksReady() -> Bool {
-        let url = MalgyeolInfo.modelURLOnDisk
-        guard let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue else {
-            return false
-        }
-        return size == MalgyeolInfo.modelBytes
+        cohereSizeLooksReady() || whisperSizeLooksReady()
     }
 
     func verifyHashOffMain(completion: @escaping (Bool) -> Void) {
@@ -33,11 +49,17 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate, @unchecked Senda
             return
         }
         hashing = true
-        let url = MalgyeolInfo.modelURLOnDisk
         io.async { [weak self] in
-            let ok = self?.sha256(url) == MalgyeolInfo.modelSHA256
+            guard let self else { return }
+            let ok: Bool
+            if self.cohereSizeLooksReady() {
+                ok = self.sha256(MalgyeolInfo.cohereTextURLOnDisk) == MalgyeolInfo.cohereTextSHA256
+                    && self.sha256(MalgyeolInfo.cohereAudioURLOnDisk) == MalgyeolInfo.cohereAudioSHA256
+            } else {
+                ok = self.sha256(MalgyeolInfo.modelURLOnDisk) == MalgyeolInfo.modelSHA256
+            }
             DispatchQueue.main.async {
-                self?.hashing = false
+                self.hashing = false
                 completion(ok)
             }
         }
@@ -47,6 +69,7 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate, @unchecked Senda
         generation += 1
         task?.cancel()
         task = nil
+        queue = []
         let cb = completion
         completion = nil
         cb?("cancelled")
@@ -60,7 +83,7 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate, @unchecked Senda
                 DispatchQueue.main.async { completion("cancelled") }
                 return
             }
-            if self.sizeLooksReady(), self.sha256(MalgyeolInfo.modelURLOnDisk) == MalgyeolInfo.modelSHA256 {
+            if self.cohereFilesVerified() {
                 DispatchQueue.main.async { completion(nil) }
                 return
             }
@@ -69,26 +92,54 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate, @unchecked Senda
                     completion("cancelled")
                     return
                 }
-                self.startDownload(completion: completion)
+                self.startCohereDownload(completion: completion)
             }
         }
     }
 
-    private func startDownload(completion: @escaping (String?) -> Void) {
+    private func cohereFilesVerified() -> Bool {
+        cohereSizeLooksReady()
+            && sha256(MalgyeolInfo.cohereTextURLOnDisk) == MalgyeolInfo.cohereTextSHA256
+            && sha256(MalgyeolInfo.cohereAudioURLOnDisk) == MalgyeolInfo.cohereAudioSHA256
+    }
+
+    private func startCohereDownload(completion: @escaping (String?) -> Void) {
         self.completion = completion
-        let dest = MalgyeolInfo.modelURLOnDisk
-        let dir = dest.deletingLastPathComponent()
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        var req = URLRequest(url: MalgyeolInfo.modelURL)
-        req.httpMethod = "GET"
-        req.setValue("Malgyeol/0.1", forHTTPHeaderField: "User-Agent")
-        guard MalgyeolInfo.urlAllowed(MalgyeolInfo.modelURL) else {
+        try? FileManager.default.createDirectory(at: MalgyeolInfo.modelsDir, withIntermediateDirectories: true)
+        queue = [
+            ModelFile(url: MalgyeolInfo.cohereTextURL, dest: MalgyeolInfo.cohereTextURLOnDisk,
+                      bytes: MalgyeolInfo.cohereTextBytes, sha256: MalgyeolInfo.cohereTextSHA256),
+            ModelFile(url: MalgyeolInfo.cohereAudioURL, dest: MalgyeolInfo.cohereAudioURLOnDisk,
+                      bytes: MalgyeolInfo.cohereAudioBytes, sha256: MalgyeolInfo.cohereAudioSHA256),
+        ]
+        queueIndex = 0
+        finishedBytes = 0
+        expectedTotal = Int64(MalgyeolInfo.cohereBytes)
+        startCurrentFile()
+    }
+
+    private func startCurrentFile() {
+        guard queueIndex < queue.count else {
+            finish(nil)
+            return
+        }
+        let file = queue[queueIndex]
+        if sizeIs(file.dest, file.bytes), sha256(file.dest) == file.sha256 {
+            finishedBytes += Int64(file.bytes)
+            queueIndex += 1
+            startCurrentFile()
+            return
+        }
+        guard MalgyeolInfo.urlAllowed(file.url) else {
             finish("모델 주소가 HTTPS 허용 목록이 아닙니다")
             return
         }
+        var req = URLRequest(url: file.url)
+        req.httpMethod = "GET"
+        req.setValue("Malgyeol/0.1", forHTTPHeaderField: "User-Agent")
         task = session.downloadTask(with: req)
         task?.resume()
-        malgyeolLog("model download start \(MalgyeolInfo.modelURL.absoluteString)")
+        malgyeolLog("model download start \(file.url.absoluteString)")
     }
 
     func urlSession(
@@ -119,13 +170,14 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate, @unchecked Senda
         totalBytesExpectedToWrite: Int64
     ) {
         lastBytes = totalBytesWritten
-        let expected = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : Int64(MalgyeolInfo.modelBytes)
-        let frac = min(1, Double(totalBytesWritten) / Double(expected))
+        let written = finishedBytes + totalBytesWritten
+        let expected = expectedTotal > 0 ? expectedTotal : Int64(MalgyeolInfo.cohereBytes)
+        let frac = min(1, Double(written) / Double(expected))
         DispatchQueue.main.async {
             NotificationCenter.default.post(
                 name: .malgyeolDownload,
                 object: nil,
-                userInfo: ["frac": frac, "written": totalBytesWritten, "expected": expected]
+                userInfo: ["frac": frac, "written": written, "expected": expected]
             )
         }
     }
@@ -147,27 +199,34 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate, @unchecked Senda
             finish("최종 다운로드 주소가 허용 목록이 아닙니다")
             return
         }
-        let dest = MalgyeolInfo.modelURLOnDisk
+        guard queueIndex < queue.count else {
+            finish("다운로드 상태가 올바르지 않습니다")
+            return
+        }
+        let file = queue[queueIndex]
         do {
-            if FileManager.default.fileExists(atPath: dest.path) {
-                try FileManager.default.removeItem(at: dest)
+            if FileManager.default.fileExists(atPath: file.dest.path) {
+                try FileManager.default.removeItem(at: file.dest)
             }
-            try FileManager.default.moveItem(at: location, to: dest)
-            let size = (try FileManager.default.attributesOfItem(atPath: dest.path)[.size] as? NSNumber)?.intValue ?? 0
-            if size != MalgyeolInfo.modelBytes {
-                try FileManager.default.removeItem(at: dest)
-                finish("모델 크기 불일치 (\(size) ≠ \(MalgyeolInfo.modelBytes)). 파일을 버렸습니다.")
+            try FileManager.default.moveItem(at: location, to: file.dest)
+            let size = (try FileManager.default.attributesOfItem(atPath: file.dest.path)[.size] as? NSNumber)?.intValue ?? 0
+            if size != file.bytes {
+                try FileManager.default.removeItem(at: file.dest)
+                finish("모델 크기 불일치 (\(size) ≠ \(file.bytes)). 파일을 버렸습니다.")
                 return
             }
-            let hash = sha256(dest)
-            if hash != MalgyeolInfo.modelSHA256 {
-                try FileManager.default.removeItem(at: dest)
+            let hash = sha256(file.dest)
+            if hash != file.sha256 {
+                try FileManager.default.removeItem(at: file.dest)
                 finish("모델 무결성 검사 실패 (sha256 불일치). 파일을 버리고 다시 받으세요.")
                 return
             }
             let host = downloadTask.response?.url?.host ?? downloadTask.currentRequest?.url?.host ?? "?"
             malgyeolLog("model ready bytes=\(size) sha256=\(hash) host=\(host)")
-            finish(nil)
+            finishedBytes += Int64(file.bytes)
+            queueIndex += 1
+            task = nil
+            startCurrentFile()
         } catch {
             finish("모델 저장 실패: \(error.localizedDescription)")
         }
@@ -186,9 +245,17 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate, @unchecked Senda
 
     private func finish(_ error: String?) {
         task = nil
+        queue = []
         let cb = completion
         completion = nil
         cb?(error)
+    }
+
+    private func sizeIs(_ url: URL, _ nbytes: Int) -> Bool {
+        guard let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue else {
+            return false
+        }
+        return size == nbytes
     }
 
     private func sha256(_ url: URL) -> String {

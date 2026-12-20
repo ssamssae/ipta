@@ -24,6 +24,7 @@
 - SHA-256: `1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b`
 - 크기: 487,601,967 bytes
 - 저장 위치: `~/Library/Application Support/Malgyeol/Models/` (앱 번들 홈 경로 하드코딩 없음)
+- 새 코히어 모델이 없거나 실패할 때의 대체로 남겨 둡니다. 앱이 이 파일을 지우지 않습니다.
 
 ## Apple 시스템 프레임워크
 AppKit, AVFoundation, Carbon 등은 Apple SDK 라이선스를 따릅니다. 재배포하지 않습니다.
@@ -31,6 +32,8 @@ AppKit, AVFoundation, Carbon 등은 Apple SDK 라이선스를 따릅니다. 재�
 ## llama.cpp
 - 라이선스: MIT
 - 출처: https://github.com/ggml-org/llama.cpp
+- 빌드 시 핀된 태그: `b13355` (실제 커밋은 앱 `Contents/Resources/llama-commit.txt`)
+- Mac 앱 Helpers에 `llama-server`를 arch별로 빌드해 넣습니다.
 - Windows 빌드에 넣는 판: release `b13355` (`llama-b13355-bin-win-cpu-x64.zip`)
 - 고정 URL: `https://github.com/ggml-org/llama.cpp/releases/download/b13355/llama-b13355-bin-win-cpu-x64.zip`
 - SHA-256: `63ccde3d7ab97c0d8e9dfcead4d800dfe32d4fdd23c761b6d66bf1f04f44ad7d`
@@ -53,5 +56,6 @@ AppKit, AVFoundation, Carbon 등은 Apple SDK 라이선스를 따릅니다. 재�
 - SHA-256: `d62d82cb2613505342c83d78e0fee9d4b63aaad858f7c6d71a899e1e1f94c569`
 - 크기: 383,457,888 bytes
 - 앱이 첫 실행 때 받아 크기와 SHA-256을 검사합니다. 설치본에는 넣지 않습니다. 기존 whisper `ggml-small.bin`은 새 모델이 없거나 실패할 때의 대체로 남겨 둡니다.
+- Mac 저장 위치: `~/Library/Application Support/Malgyeol/Models/cohere-transcribe-2.0-nano-Q8_0.gguf`와 `mmproj-cohere-transcribe-2.0-nano-Q8_0.gguf`
 
 문장 다듬기를 연결하면 고른 회사로 글만 보냅니다. 키는 이용자 본인 것만 쓰며, 이 저장소에 키가 들어 있지 않습니다. 받아 적기 소리는 보내지 않습니다.
