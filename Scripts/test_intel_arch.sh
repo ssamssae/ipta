@@ -20,6 +20,9 @@ else
   ok "no arm64-only host guard"
 fi
 grep -q 'build_whisper' "$BUILD" || bad "build.sh missing per-arch whisper"
+grep -q 'build_llama' "$BUILD" || bad "build.sh missing per-arch llama-server"
+grep -q 'llama-server' "$BUILD" || bad "build.sh missing llama-server"
+grep -q 'b13355' "$BUILD" || bad "build.sh missing llama.cpp b13355"
 grep -q 'lipo -create' "$BUILD" || bad "build.sh missing lipo"
 grep -q 'GGML_NATIVE=OFF' "$BUILD" || bad "build.sh must disable GGML_NATIVE for Intel cross-compile"
 grep -q 'otool -arch all -L' "$ROOT/Scripts/check_rpath.sh" || bad "check_rpath.sh must ignore fat-header paths"

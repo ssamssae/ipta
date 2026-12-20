@@ -11,6 +11,16 @@ enum MalgyeolInfo {
     static let modelURL = URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin")!
     static let modelSHA256 = "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b"
     static let modelBytes = 487_601_967
+    static let cohereRevision = "5f9f904d20e6f5184dbf8458400d4782dc272b58"
+    static let cohereTextName = "cohere-transcribe-2.0-nano-Q8_0.gguf"
+    static let cohereTextURL = URL(string: "https://huggingface.co/ggml-org/cohere-transcribe-2.0-nano-GGUF/resolve/\(cohereRevision)/cohere-transcribe-2.0-nano-Q8_0.gguf")!
+    static let cohereTextSHA256 = "27564359d217fecf66bbc587108004176dadd4d0bfd7b7bde99013da72caba03"
+    static let cohereTextBytes = 89_563_136
+    static let cohereAudioName = "mmproj-cohere-transcribe-2.0-nano-Q8_0.gguf"
+    static let cohereAudioURL = URL(string: "https://huggingface.co/ggml-org/cohere-transcribe-2.0-nano-GGUF/resolve/\(cohereRevision)/mmproj-cohere-transcribe-2.0-nano-Q8_0.gguf")!
+    static let cohereAudioSHA256 = "d62d82cb2613505342c83d78e0fee9d4b63aaad858f7c6d71a899e1e1f94c569"
+    static let cohereAudioBytes = 383_457_888
+    static let cohereBytes = cohereTextBytes + cohereAudioBytes
     /// Probe 2026-09-12: huggingface.co 302 HTTPS → us.aws.cdn.hf.co 200 (Xet).
     static let probedXetHost = "us.aws.cdn.hf.co"
 
@@ -40,8 +50,20 @@ enum MalgyeolInfo {
         return dir
     }
 
+    static var modelsDir: URL {
+        supportDir.appendingPathComponent("Models", isDirectory: true)
+    }
+
     static var modelURLOnDisk: URL {
-        supportDir.appendingPathComponent("Models", isDirectory: true).appendingPathComponent(modelName)
+        modelsDir.appendingPathComponent(modelName)
+    }
+
+    static var cohereTextURLOnDisk: URL {
+        modelsDir.appendingPathComponent(cohereTextName)
+    }
+
+    static var cohereAudioURLOnDisk: URL {
+        modelsDir.appendingPathComponent(cohereAudioName)
     }
 
     static var logURL: URL { supportDir.appendingPathComponent("malgyeol.log") }

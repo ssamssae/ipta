@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(Self.restingActivationPolicy)
         state.refreshPermissions()
+        state.ensureCohereModels()
         setupMainMenu()
         setupStatusItem()
         setupPanel()
@@ -154,6 +155,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        state.transcriber.shutdown()
+        micButtons?.stop()
     }
 
     private func setupMainMenu() {

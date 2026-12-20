@@ -94,7 +94,7 @@ struct ResultView: View {
         if !state.modelReady, state.phase != .downloading {
             guidance(
                 title: "말한 소리를 글로 바꿀 준비",
-                body: "처음 한 번만 준비 파일을 받습니다. 약 465MB이고, 이 맥에만 둡니다. 다 받으면 바로 말할 수 있습니다.",
+                body: "처음 한 번만 준비 파일을 받습니다. 약 451 MiB이고, 이 맥에만 둡니다. 다 받으면 바로 말할 수 있습니다.",
                 action: "지금 받기",
                 run: state.downloadModel
             )
@@ -418,7 +418,7 @@ struct SettingsView: View {
 
             SettingsSection("말할 준비") {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("말을 글로 바꾸려면 처음에 준비 파일을 받아 둬요. 한 번만 받으면 됩니다. 약 465MB이고 이 맥에만 둡니다.")
+                    Text("말을 글로 바꾸려면 처음에 준비 파일을 받아 둬요. 한 번만 받으면 됩니다. 약 451 MiB이고 이 맥에만 둡니다.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

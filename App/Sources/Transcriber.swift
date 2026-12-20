@@ -18,16 +18,26 @@ final class Transcriber: @unchecked Sendable {
     private let cliURL: URL?
     private let workerURL: URL?
     private let modelURL: URL
+    private let llamaURL: URL?
+    private let cohereTextURL: URL
+    private let cohereAudioURL: URL
+    private var cohere: CohereEngine?
     private let timeout: TimeInterval
     private let idleTimeout: TimeInterval
 
-    init(cliURL: URL? = nil, workerURL: URL? = nil, modelURL: URL? = nil, timeout: TimeInterval = 180, idleTimeout: TimeInterval = 90) {
+    init(cliURL: URL? = nil, workerURL: URL? = nil, modelURL: URL? = nil, llamaURL: URL? = nil,
+         cohereTextURL: URL? = nil, cohereAudioURL: URL? = nil,
+         timeout: TimeInterval = 180, idleTimeout: TimeInterval = 90) {
         let helpers = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers")
         let cli = helpers.appendingPathComponent("whisper-cli")
         self.cliURL = cliURL ?? (FileManager.default.isExecutableFile(atPath: cli.path)
             ? cli : Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/whisper-cli"))
         self.workerURL = workerURL ?? helpers.appendingPathComponent("ipta-transcriber")
         self.modelURL = modelURL ?? MalgyeolInfo.modelURLOnDisk
+        let llama = helpers.appendingPathComponent("llama-server")
+        self.llamaURL = llamaURL ?? (FileManager.default.isExecutableFile(atPath: llama.path) ? llama : nil)
+        self.cohereTextURL = cohereTextURL ?? MalgyeolInfo.cohereTextURLOnDisk
+        self.cohereAudioURL = cohereAudioURL ?? MalgyeolInfo.cohereAudioURLOnDisk
         self.timeout = timeout
         self.idleTimeout = idleTimeout
     }
@@ -35,6 +45,7 @@ final class Transcriber: @unchecked Sendable {
     deinit {
         if let proc, proc.isRunning { proc.terminate() }
         try? input?.close()
+        cohere?.cancel()
     }
 
     func cancel() {
@@ -43,7 +54,14 @@ final class Transcriber: @unchecked Sendable {
         if let proc, proc.isRunning { proc.terminate() }
         proc = nil
         lock.unlock()
+        cohere?.cancel()
         queue.async { self.releaseWorker() }
+    }
+
+    /// App quit, Dock terminate, logout: stop the Cohere server before the process exits.
+    func shutdown() {
+        cancel()
+        cohere?.cancel()
     }
 
     /// Start loading while the user records. No microphone data leaves the app.
@@ -52,6 +70,10 @@ final class Transcriber: @unchecked Sendable {
         queue.async {
             guard self.isCurrent(job) else { return }
             self.idleToken &+= 1
+            if let engine = self.cohereEngine() {
+                engine.prepare()
+                return
+            }
             _ = self.ensureWorker(job: job)
             self.scheduleRelease()
         }
@@ -62,6 +84,37 @@ final class Transcriber: @unchecked Sendable {
         queue.async {
             guard self.isCurrent(job) else { return }
             self.idleToken &+= 1
+            if let engine = self.cohereEngine() {
+                do {
+                    let text = try engine.transcribe(wav: wav, timeout: self.requestTimeout(wav: wav))
+                    if self.isCurrent(job) {
+                        if engine.lastReason == "no-speech" {
+                            malgyeolLog("engine=cohere reason=no-speech")
+                        } else {
+                            malgyeolLog("engine=cohere")
+                        }
+                        completion(.success(text))
+                    }
+                    return
+                } catch let error as CohereError {
+                    if error.reason == "cancelled" || !self.isCurrent(job) { return }
+                    malgyeolLog("engine=whisper reason=\(error.reason)")
+                    if !FileManager.default.fileExists(atPath: self.modelURL.path) {
+                        completion(.failure(TranscribeError(message: "받아 적지 못했습니다. 다시 말해 주세요.")))
+                        return
+                    }
+                } catch {
+                    malgyeolLog("engine=whisper reason=cohere-failed")
+                    if !FileManager.default.fileExists(atPath: self.modelURL.path) {
+                        completion(.failure(TranscribeError(message: "받아 적지 못했습니다. 다시 말해 주세요.")))
+                        return
+                    }
+                }
+            } else if self.cohereFilesPresent() {
+                malgyeolLog("engine=whisper reason=cohere-binary-missing")
+            } else {
+                malgyeolLog("engine=whisper reason=cohere-model-missing")
+            }
             guard FileManager.default.fileExists(atPath: self.modelURL.path) else {
                 completion(.failure(TranscribeError(message: "모델 파일이 없습니다. 창에서 모델을 받으세요.")))
                 return
@@ -86,6 +139,21 @@ final class Transcriber: @unchecked Sendable {
             let result = self.runCLI(wav: wav, job: job)
             if self.isCurrent(job) { completion(result) }
         }
+    }
+
+    private func cohereFilesPresent() -> Bool {
+        FileManager.default.fileExists(atPath: cohereTextURL.path)
+            && FileManager.default.fileExists(atPath: cohereAudioURL.path)
+    }
+
+    private func cohereEngine() -> CohereEngine? {
+        guard let llamaURL, FileManager.default.isExecutableFile(atPath: llamaURL.path),
+              cohereFilesPresent() else { return nil }
+        if let cohere { return cohere }
+        let engine = CohereEngine(binary: llamaURL, textModel: cohereTextURL, audioModel: cohereAudioURL,
+                                  timeout: timeout, idleTimeout: idleTimeout)
+        cohere = engine
+        return engine
     }
 
     private func currentGeneration() -> UInt64 {
