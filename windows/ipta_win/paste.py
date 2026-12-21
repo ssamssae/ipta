@@ -181,6 +181,16 @@ def _click_compose(hwnd: int) -> None:
     user32.mouse_event(0x0004, 0, 0, 0, 0)
 
 
+SW_SHOW = 5
+SW_RESTORE = 9
+
+
+def show_command(iconic: bool) -> int:
+    # SW_RESTORE 는 최대화된 창도 작은 창으로 되돌린다. 내려간 창만 되돌리고,
+    # 나머지는 지금 크기 그대로 보인다(T-261221-075).
+    return SW_RESTORE if iconic else SW_SHOW
+
+
 def activate_hwnd(hwnd: int) -> bool:
     if sys.platform != "win32" or not hwnd:
         return False
@@ -190,7 +200,7 @@ def activate_hwnd(hwnd: int) -> bool:
     kernel32 = ctypes.windll.kernel32
     if not user32.IsWindow(hwnd):
         return False
-    user32.ShowWindow(hwnd, 9)
+    user32.ShowWindow(hwnd, show_command(bool(user32.IsIconic(hwnd))))
     user32.keybd_event(0x12, 0, 0, 0)
     fg = user32.GetForegroundWindow()
     fg_tid = user32.GetWindowThreadProcessId(fg, None)
