@@ -59,11 +59,13 @@ try {
 } finally {
     $PSNativeCommandUseErrorActionPreference = $SavedNativePreference
 }
-python -m pip install -r requirements-windows.txt pyinstaller
+python -m pip install -r requirements-windows.txt pyinstaller==6.22.3
 if ($LASTEXITCODE -ne 0) { throw "Dependency install failed" }
 $PyArgs = @(
     "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--windowed",
-    "--name", "Ipta-$Version-windows", "--icon", "ipta.ico", "--add-data", "ipta.ico;."
+    "--name", "Ipta-$Version-windows", "--icon", "ipta.ico", "--add-data", "ipta.ico;.",
+    "--additional-hooks-dir", "hooks",
+    "--add-data", "../LICENSE;.", "--add-data", "../THIRD_PARTY_NOTICES.md;.", "--add-data", "../licenses;licenses"
 )
 Get-ChildItem (Join-Path $Root "Helpers") -File | ForEach-Object { $PyArgs += @("--add-binary", "$($_.FullName);Helpers") }
 Get-ChildItem $LlamaDest -File | ForEach-Object { $PyArgs += @("--add-binary", "$($_.FullName);Helpers/llama") }
@@ -71,6 +73,8 @@ $PyArgs += "ipta_win/__main__.py"
 python @PyArgs
 if ($LASTEXITCODE -ne 0) { throw "Build failed" }
 $Exe = Join-Path $Root "dist/Ipta-$Version-windows.exe"
+python ../Scripts/check_notices.py --exe $Exe
+if ($LASTEXITCODE -ne 0) { throw "Third-party notice check failed" }
 $Report = Join-Path $Root "dist/selftest.txt"
 $env:IPTA_SUPPORT_DIR = Join-Path $env:TEMP "ipta-package-selftest"
 $TestArgs = @("--selftest-output", "`"$Report`"")
@@ -83,4 +87,5 @@ Get-Content $Report
 if ($Test.ExitCode -ne 0) { throw "Packaged selftest failed: $($Test.ExitCode)" }
 (Get-FileHash $Exe -Algorithm SHA256).Hash.ToLower() + "  " + (Split-Path $Exe -Leaf) | Set-Content "$Exe.sha256"
 Copy-Item (Join-Path $Root "Windows-start-guide.html") (Join-Path $Root "dist/Windows-start-guide.html")
+Copy-Item "../THIRD_PARTY_NOTICES.md" (Join-Path $Root "dist/THIRD_PARTY_NOTICES.md")
 Write-Host $Exe

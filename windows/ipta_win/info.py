@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 from pathlib import Path
 
 PRODUCT_KO = "입타"
@@ -100,6 +101,20 @@ def icon_path() -> Path:
     if bundled.is_file():
         return bundled
     return support_dir() / "ipta.ico"
+
+
+def export_notices() -> Path:
+    """고지 글을 지원 폴더에 풀어 놓는다. EXE 가 푼 임시 폴더는 앱을 끄면 사라진다."""
+    here = Path(__file__).resolve()
+    source = here.parents[1]  # EXE 안. 소스에서 실행하면 저장소 맨 위에 있다.
+    if not (source / "THIRD_PARTY_NOTICES.md").is_file():
+        source = here.parents[2]
+    target = support_dir() / "OpenSourceNotices"
+    shutil.copytree(source / "licenses", target / "licenses", dirs_exist_ok=True)
+    shutil.copyfile(source / "LICENSE", target / "LICENSE.txt")
+    notice = target / "THIRD_PARTY_NOTICES.txt"
+    shutil.copyfile(source / "THIRD_PARTY_NOTICES.md", notice)
+    return notice
 
 
 def log_path() -> Path:

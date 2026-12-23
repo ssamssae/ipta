@@ -41,7 +41,7 @@ bash Scripts/package_dmg.sh
 ```
 
 ## 라이선스
-앱 소스 MIT. 엔진 llama.cpp MIT와 whisper.cpp MIT. 기본 모델은 Cohere Transcribe 2 Nano(Apache 2.0)의 GGUF 변환본입니다. 기존 whisper `ggml-small.bin`은 새 모델이 없거나 실패할 때 씁니다. `THIRD_PARTY_NOTICES.md`.
+앱 소스 MIT. 엔진 llama.cpp MIT와 whisper.cpp MIT. 기본 모델은 Cohere Transcribe 2 Nano(Apache 2.0)의 GGUF 변환본입니다. 기존 whisper `ggml-small.bin`은 새 모델이 없거나 실패할 때 씁니다. 들어 있는 다른 소프트웨어 전체와 라이선스 글은 `THIRD_PARTY_NOTICES.md`와 `licenses/`에 있습니다.
 
 ## 0.1.21 다듬기 변경
 - 그록은 다듬기 전용 지시와 빈 작업 폴더를 사용해 불필요한 프로젝트 로딩을 줄였습니다.

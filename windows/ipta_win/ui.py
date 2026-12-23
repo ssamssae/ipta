@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sys
 import tkinter as tk
 from tkinter import messagebox, ttk
@@ -186,8 +187,15 @@ class IptaApp:
         self._status_box(frame)
         self._polish_box(frame)
         self._hotkey_box(frame)
+        ttk.Button(frame, text="오픈소스 고지 보기", command=self.open_notices).pack(anchor="w", padx=12, pady=(8, 0))
         ttk.Button(frame, text="닫기", command=win.destroy).pack(anchor="e", padx=12, pady=12)
         self._tag_settings_scroll = bind_scrolling(win, canvas)
+
+    def open_notices(self) -> None:
+        try:
+            os.startfile(info.export_notices())
+        except OSError:
+            messagebox.showerror(info.LABEL, "고지 글을 열지 못했습니다. github.com/ssamssae/ipta의 THIRD_PARTY_NOTICES.md에서 볼 수 있습니다.", parent=self.settings)
 
     def open_personalization(self) -> None:
         if self.personal_window and self.personal_window.winfo_exists():
