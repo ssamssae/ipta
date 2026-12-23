@@ -1,4 +1,4 @@
-param([string]$Version = "0.1.34", [string]$TestModel = "", [string]$TestAudio = "")
+param([string]$Version = "0.1.35", [string]$TestModel = "", [string]$TestAudio = "")
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
