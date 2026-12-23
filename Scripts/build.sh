@@ -253,6 +253,12 @@ printf '%s\n' "$SIGNING_KIND" > "$APP/Contents/Resources/signing.txt"
 printf '%s\n' "$NOTARIZED" > "$APP/Contents/Resources/notarized.txt"
 printf '%s\n' "$IPTA_ARCH" > "$APP/Contents/Resources/arch.txt"
 
+# 「입타에 관하여」 창은 Credits.rtf 를 보여 준다.
+cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$APP/Contents/Resources/"
+cp -R "$ROOT/licenses" "$APP/Contents/Resources/licenses"
+textutil -convert rtf -format txt -inputencoding UTF-8 -font Helvetica -fontsize 11 \
+  -output "$APP/Contents/Resources/Credits.rtf" "$ROOT/THIRD_PARTY_NOTICES.md"
+
 sign_macho() {
   local f="$1"
   if file "$f" | grep -q 'Mach-O'; then
@@ -294,6 +300,8 @@ codesign --verify --verbose=2 "$APP/Contents/MacOS/Ipta"
   lipo -info "$APP/Contents/Helpers/whisper-cli" || true
   lipo -info "$APP/Contents/Helpers/llama-server" || true
 } > "$OUT/codesign-report.txt"
+
+python3 "$ROOT/Scripts/check_notices.py" --app "$APP"
 
 VERIFY_COPY="$(mktemp -d)/Malgyeol.app"
 cp -R "$APP" "$VERIFY_COPY"

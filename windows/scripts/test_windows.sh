@@ -20,4 +20,5 @@ python3 "$ROOT/tests/test_windows_onboarding_ui.py"
 python3 "$ROOT/tests/test_windows_parity.py"
 python3 "$ROOT/tests/test_windows_personalization_ui.py"
 python3 "$ROOT/tests/test_windows_cohere.py"
+python3 "$ROOT/tests/test_windows_notices.py"
 echo OK
