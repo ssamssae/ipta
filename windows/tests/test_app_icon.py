@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import struct
 import sys
 from pathlib import Path
 
@@ -21,8 +22,24 @@ ICNS_SIZES = {
     (512, 512, 2), (512, 512, 1), (256, 256, 2), (256, 256, 1),
     (128, 128, 2), (128, 128, 1), (32, 32, 2), (16, 16, 2),
 }
+# macOS 가 이 ARGB 칸(16px·32px 1배)의 마지막 반복 구간을 버려 아이콘 아래쪽에 노란 띠가 생긴다.
+ICNS_BANNED = {"ic04", "ic05"}
 ICO_SIZES = {(n, n) for n in (16, 24, 32, 48, 64, 128, 256)}
 MAX_COLOR_GAP = 12.0
+
+
+def icns_chunks(data: bytes) -> list[str]:
+    """icns 의 칸 이름을 바이트로 직접 읽는다. Pillow 는 ic04·ic05 를 목록에 내지 않는다."""
+    if data[:4] != b"icns" or struct.unpack(">I", data[4:8])[0] != len(data):
+        raise ValueError("bad icns header")
+    names, pos = [], 8
+    while pos < len(data):
+        name, length = struct.unpack(">4sI", data[pos:pos + 8])
+        if length < 8 or pos + length > len(data):
+            raise ValueError(f"bad icns chunk {name!r} at {pos}")
+        names.append(name.decode("latin-1"))
+        pos += length
+    return names
 
 
 def color_gap(frame, master) -> float:
@@ -43,6 +60,8 @@ def main() -> int:
     failed = 0
     digest = hashlib.sha256(MASTER.read_bytes()).hexdigest()
     failed += check("icon_1024 is the published picture", digest == PUBLISHED_SHA256)
+    banned = sorted(ICNS_BANNED & set(icns_chunks(ICNS.read_bytes())))
+    failed += check(f"icns has no 1x ARGB chunk, found={banned}", not banned)
 
     try:
         from PIL import Image
