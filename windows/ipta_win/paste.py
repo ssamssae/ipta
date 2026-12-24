@@ -5,6 +5,8 @@ import sys
 import time
 from pathlib import Path
 
+from ipta_win.hotkeys import mask_alt
+
 OWN_TITLES = ("입타", "설정", "듣는 중", "받아적는 중", "다듬는 중")
 COPIED_ONLY = "복사했습니다. 넣을 칸을 누르고 Ctrl+V 하세요"
 PASTED = "붙여넣기 요청을 보냈습니다"
@@ -201,8 +203,13 @@ def activate_hwnd(hwnd: int) -> bool:
     if not user32.IsWindow(hwnd):
         return False
     user32.ShowWindow(hwnd, show_command(bool(user32.IsIconic(hwnd))))
-    user32.keybd_event(0x12, 0, 0, 0)
     fg = user32.GetForegroundWindow()
+    if int(fg or 0) == hwnd:
+        # 이미 맨 앞이다. Alt 를 누르면 메모장이 메뉴로 넘어가 글이 들어가지 않는다(T-261224-044).
+        return True
+    # Alt 를 누르고 있어야 윈도가 창을 앞으로 꺼내 준다.
+    user32.keybd_event(0x12, 0, 0, 0)
+    mask_alt(user32)
     fg_tid = user32.GetWindowThreadProcessId(fg, None)
     cur_tid = kernel32.GetCurrentThreadId()
     user32.AttachThreadInput(cur_tid, fg_tid, True)
