@@ -9,7 +9,7 @@ from typing import Callable
 from . import info, paste, polish, store, personalization_ui
 from .app import AppState, PHASES
 from .hotkeys import label as hotkey_label
-from .hud import hud_geometry, hud_subtitle, hud_title
+from . import hud as wave
 
 
 def _noactivate(win: tk.Toplevel) -> None:
@@ -336,56 +336,26 @@ class IptaApp:
             self.redraw_providers()
             self._tag_settings_scroll()
 
-    def _place_hud(self, hud: tk.Toplevel) -> None:
-        hud.update_idletasks()
-        sw = int(hud.winfo_screenwidth())
-        sh = int(hud.winfo_screenheight())
-        hud.geometry(hud_geometry(sw, sh))
-
-    def _draw_levels(self, level: float) -> None:
-        if not getattr(self, "hud_levels", None):
-            return
-        canvas = self.hud_levels
-        canvas.delete("all")
-        for i in range(7):
-            on = level > i / 7.0
-            color = "#e11d48" if on else "#6b7280"
-            h = 8 + i * 2
-            x = 4 + i * 10
-            canvas.create_rectangle(x, 20 - h, x + 6, 20, fill=color, outline="")
-
     def _build_hud(self) -> tk.Toplevel:
         hud = tk.Toplevel(self.root)
         hud.overrideredirect(True)
         hud.attributes("-topmost", True)
-        hud.configure(bg="#1c1c1e")
+        hud.configure(bg=wave.CLEAR)
         try:
-            hud.attributes("-alpha", 0.96)
+            hud.attributes("-alpha", 0.94)
+            hud.attributes("-transparentcolor", wave.CLEAR)
         except tk.TclError:
             pass
-        bar = tk.Frame(hud, bg="#1c1c1e")
-        bar.pack(fill="both", expand=True, padx=12, pady=8)
-        self.hud_dot = tk.Canvas(bar, width=12, height=12, bg="#1c1c1e", highlightthickness=0)
-        self.hud_dot.pack(side="left")
-        text = tk.Frame(bar, bg="#1c1c1e")
-        text.pack(side="left", padx=8)
-        self.hud_label = tk.Label(text, text="듣는 중", fg="#f5f5f5", bg="#1c1c1e", font=("Segoe UI", 11, "bold"))
-        self.hud_label.pack(anchor="w")
-        self.hud_sub = tk.Label(text, text="잠시만요", fg="#9ca3af", bg="#1c1c1e", font=("Segoe UI", 8))
-        self.hud_sub.pack(anchor="w")
-        self.hud_levels = tk.Canvas(bar, width=76, height=20, bg="#1c1c1e", highlightthickness=0)
-        self.hud_levels.pack(side="left", padx=8)
-        self.hud_stop = tk.Button(
-            bar,
-            text="정지",
-            command=lambda: self.state.stop_and_transcribe() if self.state.recording else self.state.cancel(),
-            bg="#3f3f46",
-            fg="#f5f5f5",
-            relief="flat",
-            width=4,
+        self.hud_levels = [0.0] * wave.HUD_BARS
+        self.hud_canvas = tk.Canvas(hud, width=wave.HUD_WIDTH, height=wave.HUD_HEIGHT, bg=wave.CLEAR, highlightthickness=0)
+        self.hud_canvas.pack()
+        self.hud_canvas.tag_bind(
+            "stop", "<Button-1>",
+            lambda _event: self.state.stop_and_transcribe() if self.state.recording else self.state.cancel(),
         )
-        self.hud_stop.pack(side="right")
-        self._place_hud(hud)
+        hud.update_idletasks()
+        screen = (0, 0, int(hud.winfo_screenwidth()), int(hud.winfo_screenheight()))
+        hud.geometry(wave.hud_geometry(wave.cursor_work_area() or screen))
         _noactivate(hud)
         if self.state.locked_hwnd:
             paste.activate_hwnd(self.state.locked_hwnd)
@@ -393,21 +363,22 @@ class IptaApp:
 
     def sync_hud(self) -> None:
         show = self.state.phase in ("recording", "transcribing", "polishing")
-        if show and (self.hud is None or not self.hud.winfo_exists()):
+        alive = bool(self.hud and self.hud.winfo_exists())
+        if show and not alive:
             self.hud = self._build_hud()
             self._remember_own_hwnds()
-        if self.hud and self.hud.winfo_exists():
-            if not show:
-                self.hud.destroy()
-                self.hud = None
-                return
-            self.hud_label.configure(text=hud_title(self.state.phase))
-            self.hud_sub.configure(text=hud_subtitle(self.state.phase, self.state.elapsed))
-            self.hud_dot.delete("all")
-            color = "#e11d48" if self.state.recording else "#f97316"
-            self.hud_dot.create_oval(1, 1, 11, 11, fill=color, outline="")
-            self._draw_levels(self.state.level if self.state.recording else 0)
-            self.hud_stop.configure(text="정지" if self.state.recording else "취소")
+            self._flow_hud(self.hud)
+        elif alive and not show:
+            self.hud.destroy()
+            self.hud = None
+
+    def _flow_hud(self, hud: tk.Toplevel) -> None:
+        """표시가 떠 있는 동안 물결을 한 칸씩 흘린다."""
+        if self.hud is not hud or not hud.winfo_exists():
+            return
+        wave.push_level(self.hud_levels, self.state.level if self.state.recording else 0)
+        wave.draw_hud(self.hud_canvas, self.state.phase, self.state.elapsed, self.hud_levels)
+        hud.after(wave.HUD_STEP_MS, self._flow_hud, hud)
 
     def run(self) -> None:
         self.root.mainloop()
