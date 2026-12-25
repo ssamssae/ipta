@@ -287,7 +287,11 @@ class AppState:
         job = self._job
         self.remote_job = None
         if external and self.remote_command:
-            self.remote_job = remote.RemoteJob(self.remote_command, on_target=lambda name: self._show_target(name, job))
+            self.remote_job = remote.RemoteJob(
+                self.remote_command,
+                on_target=lambda name: self._show_target(name, job),
+                state=lambda: (self.phase if self._job == job else "cancel", self.level),
+            )
         self._stop_record = False
         transcribe.prepare()
         self.recording = True
@@ -383,6 +387,8 @@ class AppState:
             return
         info.log(f"transcribe seconds={time.monotonic() - started:.2f} raw_chars={len(raw)}")
         if not raw.strip():
+            if self.remote_job:
+                self.remote_job.finish("empty")
             self.phase = "idle"
             self.last_error = ""
             self.last_paste_note = ""
@@ -435,6 +441,7 @@ class AppState:
     def _send_away(self, job: remote.RemoteJob, text: str) -> str:
         name = job.target()
         result = job.put(text) if name else ""
+        job.finish(result)
         if result == "pasted":
             return f"{name} 의 쓰던 칸에 넣었습니다"
         if result == "copied":

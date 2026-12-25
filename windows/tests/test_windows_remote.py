@@ -2,6 +2,7 @@
 from __future__ import annotations
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -14,6 +15,8 @@ from pathlib import Path
 mode, place = sys.argv[1], Path(sys.argv[0]).parent
 if mode == "begin":
     print((place / "where").read_text()); sys.exit(0)
+if mode == "hud":
+    (place / "hud").write_text(sys.argv[2] + "\\n" + sys.stdin.read()); sys.exit(0)
 (place / "got").write_bytes(sys.argv[2].encode() + b"|" + sys.stdin.buffer.read())
 answer = (place / "answer").read_text()
 sys.exit(3) if answer == "fail" else print(answer)
@@ -76,6 +79,38 @@ class RemoteTests(unittest.TestCase):
                 self.assertEqual(state.phase, "recording")
                 state.external_toggle()
                 self.assertTrue(state._stop_record)
+
+    def hud(self, states, where="desk-b", finish=None):
+        (self.dir / "where").write_text(where)
+        seen = iter(states); last = [states[-1]]
+        def state():
+            last[0] = next(seen, last[0]); return last[0]
+        job = remote.RemoteJob(self.command, state=state); job.target()
+        if finish:
+            time.sleep(0.4); job.finish(finish)
+        for _ in range(60):
+            if (self.dir / "hud").exists(): break
+            time.sleep(0.05)
+        return (self.dir / "hud").read_text().split("\n") if (self.dir / "hud").exists() else None
+
+    def test_other_screen_shows_level_phase_and_result(self):
+        lines = self.hud([("recording", 0.1), ("recording", 7), ("transcribing", 0), ("idle", 0)], finish="pasted")
+        self.assertEqual(lines[:4], ["desk-b", "recording 0.10", "recording 1.00", "transcribing 0.00"])
+        self.assertEqual(lines[-2:], ["end pasted", ""])
+
+    def test_cancel_and_error_close_the_other_screen(self):
+        for phase in ("cancel", "error"):
+            (self.dir / "hud").unlink(missing_ok=True)
+            self.assertEqual(self.hud([("recording", 0.2), (phase, 0)])[-2], f"end {phase}")
+
+    def test_no_screen_for_this_computer(self):
+        self.assertIsNone(self.hud([("recording", 0.2)], where="local", finish="pasted"))
+
+    def test_silence_closes_the_other_screen(self):
+        state = AppState(); state.remote_job = Mock(); state.remote_job.target.return_value = "desk-b"
+        with patch("ipta_win.app.transcribe.transcribe", return_value=" "):
+            state.finish_wav(Path("/unused.wav"), state._job)
+        state.remote_job.finish.assert_called_once_with("empty")
 
     def test_bad_settings_turn_it_off(self):
         for bad in (None, "", "wsl.exe", [], ["a", ""], [1], {"a": 1}):
