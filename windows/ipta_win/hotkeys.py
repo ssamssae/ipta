@@ -2,10 +2,14 @@ from __future__ import annotations
 
 import sys
 import threading
+import time
 from collections.abc import Callable
 
 DEFAULT_TOGGLE = "alt+d"
 DEFAULT_CANCEL = "alt+shift+c"
+MOD_NOREPEAT = 0x4000          # 키를 누르고 있을 때 켜짐·꺼짐이 되풀이되지 않게 한다
+EXTERNAL_EVENT = "Local\\IptaToggle"
+EXTERNAL_GAP_SECONDS = 0.35    # 이보다 빨리 다시 온 바깥 신호는 같은 누름으로 본다
 
 _MOD = {
     "alt": 0x0001,
@@ -77,9 +81,9 @@ class HotkeyListener:
         QS_ALLINPUT = 0x04FF
         toggle_mods, toggle_vk = parse_hotkey(self.toggle)
         cancel_mods, cancel_vk = parse_hotkey(self.cancel)
-        if not user32.RegisterHotKey(None, 1, toggle_mods, toggle_vk):
+        if not user32.RegisterHotKey(None, 1, toggle_mods | MOD_NOREPEAT, toggle_vk):
             return
-        if not user32.RegisterHotKey(None, 2, cancel_mods, cancel_vk):
+        if not user32.RegisterHotKey(None, 2, cancel_mods | MOD_NOREPEAT, cancel_vk):
             user32.UnregisterHotKey(None, 1)
             return
         try:
@@ -100,3 +104,48 @@ class HotkeyListener:
         finally:
             user32.UnregisterHotKey(None, 1)
             user32.UnregisterHotKey(None, 2)
+
+
+class ExternalToggle:
+    """다른 프로그램(키패드 단추 등)이 이름 있는 신호를 켜면 시작/정지한다. 키보드 신호를 쓰지 않으므로
+    키보드·마우스 공유 프로그램이 다른 컴퓨터로 넘기지 않는다."""
+
+    def __init__(self, on_toggle: Callable[[], None], clock: Callable[[], float] = time.monotonic):
+        self.on_toggle = on_toggle
+        self._clock = clock
+        self._last = float("-inf")
+        self._stop = threading.Event()
+
+    def fire(self) -> bool:
+        now = self._clock()
+        if now - self._last < EXTERNAL_GAP_SECONDS:
+            return False
+        self._last = now
+        self.on_toggle()
+        return True
+
+    def start(self) -> None:
+        if sys.platform == "win32":
+            threading.Thread(target=self._loop, daemon=True).start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def _loop(self) -> None:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateEventW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
+        kernel32.CreateEventW.restype = wintypes.HANDLE
+        kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        handle = kernel32.CreateEventW(None, False, False, EXTERNAL_EVENT)
+        if not handle:
+            return
+        try:
+            while not self._stop.is_set():
+                if kernel32.WaitForSingleObject(handle, 500) == 0:
+                    self.fire()
+        finally:
+            kernel32.CloseHandle(handle)
