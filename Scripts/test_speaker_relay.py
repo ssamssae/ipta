@@ -233,6 +233,8 @@ class SocketTests(Relay):
         for data, code in cases:
             with self.subTest(data=data[:40]):
                 self.assertEqual(self.raw(data), {'result': 'error', 'error_code': code})
+        big = b'{"action":"play","timeout":0,"bytes":4000000}\n' + b'x' * 4_000_000  # 보내는 도중에 거절당해도 이유를 읽는다
+        self.assertEqual(self.raw(big)['error_code'], 'invalid_timeout')
         broken = audio[:12] + b'\0' * 60  # 머리만 WAV
         self.assertEqual(self.ask(broken, action='play')['error_code'], 'audio_encoding_failed')
         self.assertEqual(self.cast.played, [])

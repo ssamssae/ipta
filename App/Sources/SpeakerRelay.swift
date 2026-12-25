@@ -98,7 +98,7 @@ final class SpeakerRelay {
         guard with({ connect(probe, $0, $1) }) != 0 else { throw SpeakerError("relay_already_running") }
         unlink(path)
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0, with({ bind(fd, $0, $1) }) == 0, chmod(path, 0o600) == 0, Darwin.listen(fd, 16) == 0 else {
+        guard fd >= 0, with({ bind(fd, $0, $1) }) == 0, chmod(path, 0o600) == 0, Darwin.listen(fd, 128) == 0 else {
             if fd >= 0 { Darwin.close(fd) }
             throw SpeakerError("relay_socket_unavailable")
         }
@@ -134,7 +134,8 @@ final class SpeakerRelay {
         do {
             request = try Request(client)
         } catch {
-            return client.reply(Self.failed(Self.code(of: error)))
+            client.reply(Self.failed(Self.code(of: error)))
+            return client.drain()
         }
         if request.action == .status {
             let (count, connected) = lock.withLock { (waiting, link?.isOpen ?? false) }
@@ -309,6 +310,17 @@ final class SpeakerRelay {
             while pending.count < count { guard more() else { return nil } }
             defer { pending = Data(pending.dropFirst(count)) }
             return Data(pending.prefix(count))
+        }
+
+        /// 소리를 보내는 도중에 거절했을 때, 남은 바이트를 받아 버린다. 바로 닫으면 부른 쪽이 거절 이유를 못 읽는다.
+        func drain() {
+            shutdown(fd, SHUT_WR)
+            var left = SpeakerRelay.audioBytes.upperBound
+            while left > 0 {
+                pending = Data()
+                guard more() else { return }
+                left -= pending.count
+            }
         }
 
         func reply(_ body: [String: Any]) {
