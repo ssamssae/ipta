@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var micButtons: MicButtonCenter?
     private var menu: NSMenu?
     private var keyMonitor: Any?
+    private var speaker: SpeakerRelay?
 
     /// 입타는 메뉴바 아이콘과 함께 일반 Dock 앱으로 남는다: Dock 실행 점과 왼쪽 위 앱 메뉴가 항상 보인다.
     static let restingActivationPolicy: NSApplication.ActivationPolicy = .regular
@@ -138,6 +139,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return event
         }
         malgyeolLog("launch \(MalgyeolInfo.label) ax=\(state.axTrusted)")
+        speaker = SpeakerRelay.startIfConfigured(
+            directory: MalgyeolInfo.supportDir.appendingPathComponent("SpeakerRelay", isDirectory: true))
         if !state.axTrusted {
             _ = Paster.promptTrust()
         }
