@@ -9,7 +9,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from ipta_win import info  # noqa: E402
-from ipta_win.hotkeys import HotkeyListener  # noqa: E402
+from ipta_win.hotkeys import ExternalToggle, HotkeyListener  # noqa: E402
 from ipta_win.selftest import run_selftest  # noqa: E402
 
 
@@ -72,6 +72,7 @@ def main(argv: list[str] | None = None) -> int:
             on_cancel=app.state.cancel,
         )
         listener.start()
+        ExternalToggle(on_toggle=app.state.external_toggle).start()
         info.log("ui start")
 
     launch(on_ready=bind)

@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.request import urlopen
 
 from . import personalization, selection
-from . import audio, info, keys, models, oauth, paste, polish, speech, store, transcribe
+from . import audio, info, keys, models, oauth, paste, polish, remote, speech, store, transcribe
 
 
 PHASES = {
@@ -58,6 +58,8 @@ class AppState:
     last_cursor_hwnd: int = 0
     locked_hwnd: int = 0
     own_hwnds: tuple[int, ...] = ()
+    remote_command: list[str] = field(default_factory=list)
+    remote_job: remote.RemoteJob | None = None
     _stop_record: bool = False
     _job: int = 0
     on_change: object | None = None
@@ -73,6 +75,7 @@ class AppState:
         self.toggle_hotkey = str(data.get("toggle_hotkey") or store.DEFAULTS["toggle_hotkey"])
         self.cancel_hotkey = str(data.get("cancel_hotkey") or store.DEFAULTS["cancel_hotkey"])
         self.selected_device_id = str(data.get("selected_device_id") or "")
+        self.remote_command = remote.command_from(data)
         self.personal.load()
         self.selection_edit_enabled = bool(data.get("selection_edit_enabled"))
         if self.personal.error: self.last_error = self.personal.error
@@ -255,6 +258,13 @@ class AppState:
         else:
             self.start()
 
+    def external_toggle(self) -> None:
+        """키패드 단추처럼 키보드를 거치지 않은 시작/정지. 이때만 글을 다른 컴퓨터로 보낼 수 있다."""
+        if self.phase in ("idle", "error"):
+            self.start(external=True)
+        else:
+            self.toggle()
+
     def cancel(self) -> None:
         if self.phase == "downloading":
             self.download_note = "모델 준비 중입니다. 완료 또는 연결 시간 초과까지 기다려 주세요."
@@ -268,13 +278,20 @@ class AppState:
         self.status_line = "취소했습니다"
         self.notify()
 
-    def start(self) -> None:
+    def start(self, external: bool = False) -> None:
         if not self.model_ready:
             self.last_error = info.NEED_MODEL_NOTE
             self.notify()
             return
         self._job += 1
         job = self._job
+        self.remote_job = None
+        if external and self.remote_command:
+            self.remote_job = remote.RemoteJob(
+                self.remote_command,
+                on_target=lambda name: self._show_target(name, job),
+                state=lambda: (self.phase if self._job == job else "cancel", self.level),
+            )
         self._stop_record = False
         transcribe.prepare()
         self.recording = True
@@ -344,6 +361,11 @@ class AppState:
 
         threading.Thread(target=work, daemon=True).start()
 
+    def _show_target(self, name: str, job: int) -> None:
+        if self._job == job and self.phase == "recording" and name != remote.LOCAL:
+            self.status_line = f"듣는 중 · 글은 {name} 에 넣습니다"
+            self.notify()
+
     def stop_and_transcribe(self) -> None:
         self._stop_record = True
 
@@ -365,6 +387,8 @@ class AppState:
             return
         info.log(f"transcribe seconds={time.monotonic() - started:.2f} raw_chars={len(raw)}")
         if not raw.strip():
+            if self.remote_job:
+                self.remote_job.finish("empty")
             self.phase = "idle"
             self.last_error = ""
             self.last_paste_note = ""
@@ -373,9 +397,14 @@ class AppState:
             info.log("done used_model=False chars=0 empty-transcript")
             return
         self.raw_transcript = raw
+        away = self.remote_job if self.remote_job and self.remote_job.target() != remote.LOCAL else None
+        if self._job != job:
+            return
+        if away:
+            self.target_app = ""       # 이 컴퓨터의 앞 창은 글이 들어갈 곳이 아니다
         self._selection_ready.wait(timeout=3.1) if self.selection_edit_enabled else None
         if self._job != job: return
-        instruction = personalization.edit_instruction(raw) if self.selection_edit_enabled else None
+        instruction = personalization.edit_instruction(raw) if self.selection_edit_enabled and not away else None
         if instruction:
             self.finish_selection_edit(raw, instruction, job)
             return
@@ -393,7 +422,9 @@ class AppState:
         self.transcript = text
         self.status_line = note
         self.phase = "idle"
-        if text:
+        if text and away:
+            self.last_paste_note = self._send_away(away, text)
+        elif text:
             try:
                 self.last_paste_note = paste.paste_into_foreground(
                     text,
@@ -406,6 +437,20 @@ class AppState:
                 info.log(f"paste failed type={type(exc).__name__}")
         self.notify()
         info.log(f"done used_model={used_model} chars={len(text)}")
+
+    def _send_away(self, job: remote.RemoteJob, text: str) -> str:
+        name = job.target()
+        result = job.put(text) if name else ""
+        job.finish(result)
+        if result == "pasted":
+            return f"{name} 의 쓰던 칸에 넣었습니다"
+        if result == "copied":
+            return f"{name} 에 복사해 두었습니다. 쓰던 창이 바뀌어 넣지는 않았습니다"
+        try:
+            paste.copy_text(text)
+        except Exception as exc:
+            info.log(f"copy failed type={type(exc).__name__}")
+        return "다른 컴퓨터로 보내지 못했습니다. 글은 아래와 이 컴퓨터의 복사 칸에 있습니다"
 
     def recover_history(self, record_id: str) -> bool:
         if self.phase not in ("idle", "error"): return False
