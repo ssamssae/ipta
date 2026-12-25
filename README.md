@@ -29,6 +29,26 @@ Mac과 Windows에서 한국어를 받아 적는 앱입니다. 받아 적기는 �
 
 사전·말투·기록은 `~/Library/Application Support/Malgyeol/Personalization/`에 저장됩니다. 다듬기를 사용하면 현재 문장과 관련 사전 표기, 선택 글 편집을 사용하면 선택한 글이 설정된 다듬기 서비스로 전달됩니다.
 
+## 다른 프로그램의 소리를 스피커로 보내기 (개발자용, 기본 꺼짐)
+이 맥에서 도는 다른 프로그램이 입타에 WAV 소리를 건네면, 같은 네트워크에 있는 구글 캐스트 스피커로 내보냅니다. 켜지 않으면 입타는 로컬 네트워크를 쓰지 않고 허락 창도 뜨지 않습니다.
+
+켜기: 구글 홈 앱에 보이는 스피커 이름을 적고 입타를 다시 켭니다. macOS가 로컬 네트워크 허락을 한 번 묻습니다.
+```bash
+defaults write app.ipta.Ipta malgyeol.speaker.name "거실 스피커"
+```
+끄기: `defaults delete app.ipta.Ipta malgyeol.speaker.name` 뒤 입타를 다시 켭니다.
+이름으로 못 찾는 네트워크에서는 `malgyeol.speaker.address`에 스피커의 IPv4 주소를 함께 적습니다.
+
+약속: `~/Library/Application Support/Malgyeol/SpeakerRelay/relay.sock`(같은 사용자만)에 JSON 한 줄을 보내면 JSON 한 줄로 답합니다.
+
+| 요청 | 하는 일 |
+|---|---|
+| `{"action":"status"}` | 켜져 있는지, 스피커와 이어져 있는지 답합니다. 소리는 나지 않습니다. |
+| `{"action":"play","bytes":N,"timeout":초}` + WAV N바이트 | 한 번 재생하고 끝나면 답합니다. 여러 건은 한 줄로 기다립니다. `timeout`(최대 300초) 안에 차례가 안 오면 재생하지 않습니다. |
+| `{"action":"release_paused"}` | 스피커에 다른 앱이 일시정지로 남아 있을 때만 닫습니다. |
+
+실패하면 `{"result":"error","error_code":"…"}`로 답합니다. 스피커에서 이미 다른 것이 재생 중이거나 일시정지 중이면 건드리지 않고 `existing_media_preserved`로 답합니다. 입타가 받아 적은 음성과 글은 이 길로 나가지 않습니다.
+
 ## 제거
 앱을 삭제합니다. 모델·로그: `~/Library/Application Support/Malgyeol/`.
 
