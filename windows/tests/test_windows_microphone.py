@@ -361,6 +361,12 @@ class SettingsBoxSmoke(unittest.TestCase):
         app.mic_box.event_generate("<<ComboboxSelected>>")
         app.root.update()
         self.assertEqual((saved["selected_device_name"], state.mic_name), ("", WEBCAM))
+        state.recording = True                         # 펼쳐 둔 채 단축키로 녹음을 시작해도 듣는 마이크는 그대로다
+        app.mic_box.current(2)
+        app.mic_box.event_generate("<<ComboboxSelected>>")
+        app.root.update()
+        app._refresh_now()
+        self.assertEqual((saved["selected_device_name"], state.mic_name, app.mic_box.current()), ("", WEBCAM, 0))
 
 
 if __name__ == "__main__":

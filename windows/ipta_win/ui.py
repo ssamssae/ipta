@@ -225,7 +225,7 @@ class IptaApp:
 
     def _pick_mic(self) -> None:
         row = self.mic_box.current()
-        if row <= len(self.mic_choices):      # 그 아래는 기억한 마이크가 뽑혀 있다는 줄이다. 그대로 둔다.
+        if not self.state.recording and row <= len(self.mic_choices):   # 그 아래는 기억한 마이크가 뽑혀 있다는 줄이다. 그대로 둔다.
             self.state.set_mic(self.mic_choices[row - 1] if row else None)
 
     def _sync_mic_box(self) -> None:
