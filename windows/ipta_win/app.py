@@ -44,8 +44,13 @@ class AppState:
     recording: bool = False
     elapsed: float = 0.0
     level: float = 0.0
-    devices: list[tuple[str, str]] = field(default_factory=list)
-    selected_device_id: str = ""
+    devices: list[audio.Mic] = field(default_factory=list)
+    selected_device_id: str = ""       # 고를 때의 번호. 이름을 모르는 옛 판과 옛 설정에만 뜻이 있다.
+    selected_device_name: str = ""     # 비어 있고 번호가 audio.DEFAULT_ID 면 윈도 기본 마이크
+    selected_device_api: str = ""
+    selected_device_nth: int = 0
+    mic_name: str = ""                 # 지금 듣는 마이크
+    mic_note: str = ""                 # 기억한 마이크가 없어 다른 것으로 들을 때만
     toggle_hotkey: str = store.DEFAULTS["toggle_hotkey"]
     cancel_hotkey: str = store.DEFAULTS["cancel_hotkey"]
     settings_notice: str = ""
@@ -75,6 +80,10 @@ class AppState:
         self.toggle_hotkey = str(data.get("toggle_hotkey") or store.DEFAULTS["toggle_hotkey"])
         self.cancel_hotkey = str(data.get("cancel_hotkey") or store.DEFAULTS["cancel_hotkey"])
         self.selected_device_id = str(data.get("selected_device_id") or "")
+        self.selected_device_name = str(data.get("selected_device_name") or "")
+        self.selected_device_api = str(data.get("selected_device_api") or "")
+        nth = data.get("selected_device_nth")
+        self.selected_device_nth = nth if isinstance(nth, int) and nth > 0 else 0
         self.remote_command = remote.command_from(data)
         self.personal.load()
         self.selection_edit_enabled = bool(data.get("selection_edit_enabled"))
@@ -88,19 +97,12 @@ class AppState:
         data["polish"] = self.polish_plan.to_dict()
         data["toggle_hotkey"] = self.toggle_hotkey
         data["cancel_hotkey"] = self.cancel_hotkey
-        data["selected_device_id"] = self.selected_device_id
+        data.update(self._mic_settings())
         data["selection_edit_enabled"] = self.selection_edit_enabled
         store.save(data)
 
     def refresh(self) -> None:
-        self.devices = audio.list_devices()
-        if self.devices:
-            picked = audio.pick_device_id(self.devices, self.selected_device_id)
-            if picked != self.selected_device_id:
-                self.selected_device_id = picked
-                data = store.load()
-                data["selected_device_id"] = picked
-                store.save(data)
+        self.refresh_mic()
         self.cohere_ready = models.cohere_size_ready()
         whisper_ready = models.whisper_size_ready()
         self.model_ready = self.cohere_ready or whisper_ready
@@ -119,6 +121,47 @@ class AppState:
                 self.last_cursor_hwnd = foreign
         self.refresh_oauth()
         self.notify()
+
+    def refresh_mic(self) -> None:
+        self.use_mic(audio.list_devices())
+
+    def use_mic(self, devices: list[audio.Mic]) -> str:
+        """기억한 마이크의 지금 번호. 뽑혀 있으면 윈도 기본 마이크로 듣고 그렇다고 알린다. 기억한 이름은 그대로 둔다."""
+        self.devices = devices
+        if not devices:
+            self.mic_name = self.mic_note = ""
+            return ""
+        by_id = {mic.id: mic for mic in devices}
+        if not self.selected_device_name and self.selected_device_id != audio.DEFAULT_ID:
+            # 번호만 적힌 옛 설정이거나 처음 켠 때다. 그 번호의 지금 이름을 기억한다.
+            self._remember_mic(by_id[audio.pick_device_id(devices, self.selected_device_id)])
+        wanted = self.selected_device_name
+        found = audio.find_mic(devices, wanted, self.selected_device_api, self.selected_device_nth) if wanted else None
+        mic = found or next((mic for mic in devices if mic.default), None) or by_id[audio.pick_device_id(devices)]
+        self.mic_name = audio.full_name(devices, mic)
+        self.mic_note = "" if found or not wanted else f"{audio.short_name(wanted)} 마이크가 없어 {audio.short_name(self.mic_name)} 마이크로 듣고 있어요"
+        return mic.id
+
+    def set_mic(self, choice: audio.Choice | None) -> None:
+        """설정 화면에서 고른 마이크. None 은 윈도 기본 마이크다."""
+        self._remember_mic(choice.mics[0] if choice else None)
+        self.use_mic(self.devices)
+        self.notify()
+
+    def _remember_mic(self, mic: audio.Mic | None) -> None:
+        if mic is None or mic.alias:
+            self.selected_device_id, self.selected_device_name, self.selected_device_api, self.selected_device_nth = audio.DEFAULT_ID, "", "", 0
+        else:
+            name = audio.full_name(self.devices, mic)
+            nth = next(i for i, choice in enumerate(audio.named(self.devices, name)) if mic in choice.mics)
+            self.selected_device_id, self.selected_device_name, self.selected_device_api, self.selected_device_nth = mic.id, name, mic.api, nth
+        try:
+            store.save({**store.load(), **self._mic_settings()})
+        except OSError:
+            self.last_error = "고른 마이크를 저장하지 못했습니다. 저장 공간과 폴더 권한을 확인해 주세요."
+
+    def _mic_settings(self) -> dict:
+        return {key: getattr(self, key) for key in ("selected_device_id", "selected_device_name", "selected_device_api", "selected_device_nth")}
 
     def refresh_oauth(self) -> None:
         if not self.polish_plan.uses_oauth:
@@ -341,7 +384,7 @@ class AppState:
                 audio.record_wav(
                     wav,
                     info.MAX_SECONDS,
-                    self.selected_device_id,
+                    self.use_mic,
                     should_stop=lambda: self._stop_record or self._job != job,
                     on_level=on_level,
                 )
@@ -356,7 +399,7 @@ class AppState:
             if self._job != job:
                 return
             self.recording = False
-            info.log(f"record seconds={self.elapsed:.2f} stop={'user' if self._stop_record else 'limit'}")
+            info.log(f"record seconds={self.elapsed:.2f} stop={'user' if self._stop_record else 'limit'} mic={self.mic_name}")
             self.finish_wav(wav, job)
 
         threading.Thread(target=work, daemon=True).start()

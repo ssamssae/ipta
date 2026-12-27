@@ -60,7 +60,8 @@ def push_level(levels: list[float], level: float) -> None:
     del levels[:-HUD_BARS]
 
 
-def draw_hud(canvas, phase: str, elapsed: float, levels: list[float]) -> None:
+def draw_hud(canvas, phase: str, elapsed: float, levels: list[float], note: str = "") -> None:
+    """note 는 고른 마이크가 없어 다른 것으로 듣는다는 말이다. 있을 때만 아래에 한 줄로 적는다."""
     recording = phase == "recording"
     canvas.delete("all")
     w, h, r = HUD_WIDTH, HUD_HEIGHT, 28
@@ -74,5 +75,7 @@ def draw_hud(canvas, phase: str, elapsed: float, levels: list[float]) -> None:
             tall = max(3, level * 38)
             canvas.create_rectangle(152 + i * 6, 30 - tall / 2, 156 + i * 6, 30 + tall / 2, fill=WAVE, outline="")
     canvas.create_text(38 if recording else 18, 30, text=hud_title(phase, elapsed), anchor="w", fill="white", font=("맑은 고딕", 12, "bold"))
+    if recording and note:
+        canvas.create_text(18, 52, text=note, anchor="w", fill="#ffd60a", font=("맑은 고딕", 8))
     canvas.create_oval(STOP_X, 19, STOP_X + 22, 41, fill="#3f3f46", outline="", tags="stop")
     canvas.create_rectangle(STOP_X + 7, 26, STOP_X + 15, 34, fill="#f5f5f5", outline="", tags="stop")

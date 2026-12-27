@@ -6,7 +6,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 from typing import Callable
 
-from . import info, paste, polish, store, personalization_ui
+from . import audio, info, paste, polish, store, personalization_ui
 from .app import AppState, PHASES
 from .hotkeys import label as hotkey_label
 from . import hud as wave
@@ -166,6 +166,7 @@ class IptaApp:
         if self.settings and self.settings.winfo_exists():
             self.settings.lift()
             return
+        self.state.refresh_mic()
         win = tk.Toplevel(self.root)
         win.title("설정")
         width = min(560, max(320, win.winfo_screenwidth() - 80))
@@ -185,6 +186,7 @@ class IptaApp:
         ttk.Label(frame, text="설정", font=("Segoe UI", 14, "bold")).pack(anchor="w", padx=12, pady=8)
         ttk.Button(frame, text="개인 사전·앱별 말투·기록·음성 편집", command=self.open_personalization).pack(anchor="w", padx=12, pady=8)
         self._status_box(frame)
+        self._mic_box(frame)
         self._polish_box(frame)
         self._hotkey_box(frame)
         ttk.Button(frame, text="오픈소스 고지 보기", command=self.open_notices).pack(anchor="w", padx=12, pady=(8, 0))
@@ -210,6 +212,42 @@ class IptaApp:
         self.settings_phase = ttk.Label(box, text="")
         self.settings_phase.pack(anchor="w", padx=8, pady=4)
         ttk.Label(box, text=f"기록 파일: {info.log_path()}", wraplength=360).pack(anchor="w", padx=8, pady=4)
+
+    def _mic_box(self, parent: tk.Widget) -> None:
+        box = ttk.LabelFrame(parent, text="마이크")
+        box.pack(fill="x", padx=12, pady=6)
+        self.mic_box = ttk.Combobox(box, state="readonly")
+        self.mic_box.pack(fill="x", padx=8, pady=(8, 4))
+        self.mic_box.bind("<<ComboboxSelected>>", lambda _event: self._pick_mic())
+        self.mic_label = ttk.Label(box, text="", wraplength=360)
+        self.mic_label.pack(anchor="w", padx=8, pady=4)
+        self._sync_mic_box()
+
+    def _pick_mic(self) -> None:
+        row = self.mic_box.current()
+        if not self.state.recording and row <= len(self.mic_choices):   # 그 아래는 기억한 마이크가 뽑혀 있다는 줄이다. 그대로 둔다.
+            self.state.set_mic(self.mic_choices[row - 1] if row else None)
+
+    def _sync_mic_box(self) -> None:
+        state = self.state
+        self.mic_choices = audio.choices(state.devices)
+        rows, row = ["윈도 기본 마이크", *(choice.label for choice in self.mic_choices)], 0
+        if state.selected_device_name:
+            found = audio.find_mic(state.devices, state.selected_device_name, state.selected_device_api, state.selected_device_nth)
+            row = next((i for i, choice in enumerate(self.mic_choices, 1) if found in choice.mics), len(rows))
+            if row == len(rows):
+                rows.append(f"{state.selected_device_name} · 지금 꽂혀 있지 않음")
+        if list(self.mic_box["values"]) != rows:
+            self.mic_box.configure(values=rows)
+        if self.mic_box.current() != row or self.mic_box.get() != rows[row]:
+            self.mic_box.current(row)
+        self.mic_box.configure(state="disabled" if state.recording else "readonly")
+        self.mic_label.configure(text=self._mic_line())
+
+    def _mic_line(self) -> str:
+        if not self.state.mic_name:
+            return "마이크를 찾지 못했습니다. 윈도우 설정의 소리 → 입력을 확인하세요."
+        return self.state.mic_note or f"지금 쓰는 마이크: {self.state.mic_name}"
 
     def _polish_box(self, parent: tk.Widget) -> None:
         box = ttk.LabelFrame(parent, text="말한 글 다듬기")
@@ -305,10 +343,7 @@ class IptaApp:
         self._remember_own_hwnds()
         self.toggle_btn.configure(text="정지" if self.state.recording else "녹음")
         self.status.configure(text=self.state.status_line)
-        extra = self.state.download_note
-        if self.state.last_paste_note:
-            extra = f"{extra}\n{self.state.last_paste_note}".strip()
-        self.note.configure(text=extra)
+        self.note.configure(text="\n".join(filter(None, (self.state.download_note, self._mic_line(), self.state.last_paste_note))))
         self.err.configure(text=self.state.last_error)
         downloading = self.state.phase == "downloading" or self.state.download_active
         self.model_progress.configure(value=self.state.download_progress)
@@ -328,6 +363,7 @@ class IptaApp:
         self.sync_hud()
         if self.settings and self.settings.winfo_exists():
             self.settings_phase.configure(text=f"지금 하는 일: {PHASES.get(self.state.phase, self.state.phase)}")
+            self._sync_mic_box()
             self.provider_hint.configure(text=polish.HINTS.get(self.state.polish_plan.provider, ""))
             self.oauth_label.configure(text=self.state.oauth_note)
             self.hotkey_label.configure(
@@ -377,7 +413,7 @@ class IptaApp:
         if self.hud is not hud or not hud.winfo_exists():
             return
         wave.push_level(self.hud_levels, self.state.level if self.state.recording else 0)
-        wave.draw_hud(self.hud_canvas, self.state.phase, self.state.elapsed, self.hud_levels)
+        wave.draw_hud(self.hud_canvas, self.state.phase, self.state.elapsed, self.hud_levels, self.state.mic_note)
         hud.after(wave.HUD_STEP_MS, self._flow_hud, hud)
 
     def run(self) -> None:

@@ -18,6 +18,9 @@ DEFAULTS: dict[str, Any] = {
     "toggle_hotkey": "alt+d",
     "cancel_hotkey": "alt+shift+c",
     "selected_device_id": "",
+    "selected_device_name": "",
+    "selected_device_api": "",
+    "selected_device_nth": 0,
     "remote_output_command": [],
 }
 

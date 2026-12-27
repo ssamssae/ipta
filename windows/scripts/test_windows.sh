@@ -23,4 +23,5 @@ python3 "$ROOT/tests/test_windows_personalization_ui.py"
 python3 "$ROOT/tests/test_windows_cohere.py"
 python3 "$ROOT/tests/test_windows_remote.py"
 python3 "$ROOT/tests/test_windows_notices.py"
+python3 "$ROOT/tests/test_windows_microphone.py"
 echo OK
